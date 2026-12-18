@@ -47,6 +47,7 @@ LAB = ROOT / "lab"
 ASSETS_DIR = Path(os.environ.get("SIMREADY_ASSETS", ROOT / "assets"))
 REGISTRY = ASSETS_DIR / "registry.json"
 LOG_DIR = ROOT / "runs"
+RESULTS_DIR = Path(os.environ.get("SIMREADY_RESULTS", "~/simready-results")).expanduser()
 SERVICE = os.environ.get("SIMREADY_SERVICE", "https://nvidia-simready-central.hf.space")
 HOST = os.environ.get("SIMREADY_HOST", "127.0.0.1")
 PORT = int(os.environ.get("SIMREADY_PORT", "5571"))
@@ -272,35 +273,71 @@ def build_scene(robot, props=None, robot_on_furniture=False):
         a, how = find_or_import(words, False)
         steps.append(how)
         items.append(a)
-    furniture = next((a for a in items if max(a.get("size_m") or [0]) > 0.5), None)
-    top = (furniture["below_origin"] + furniture["above_origin"]) if furniture else 0.0
-    on_top = bool(robot_on_furniture and furniture)
-    fx = 0.0 if on_top else 1.2                      # the furniture sits in front of a robot on the floor
-    if on_top:
-        robot_pos = [fx - 0.45, 0.0, round(top + rob.get("below_origin", 0.0) + 0.005, 4)]
+    def half(a):
+        s = a.get("size_m") or [0.2, 0.2, 0.2]
+        return s[0] / 2, s[1] / 2
+
+    def height(a):
+        return a.get("below_origin", 0.0) + a.get("above_origin", 0.0)
+
+    # furniture: wide enough to put things on and tall enough to be a surface
+    furniture = next((a for a in items if max(a.get("size_m") or [0]) >= 0.5 and height(a) >= 0.3), None)
+    base_r = min(0.3, min(rob.get("size_m") or [0.3, 0.3]) / 2)       # footprint of the robot's base
+    reach_r = min(0.6, max((rob.get("size_m") or [0.4, 0.4])[:2]) / 2)  # how far its body extends
+    floor_z = (rob["standing_height"] + 0.03) if rob.get("trainable") else rob.get("below_origin", 0.0) + 0.005
+    on_top = False
+    if furniture:
+        hx, hy = half(furniture)
+        top = height(furniture)
+        if robot_on_furniture and 2 * base_r + 0.1 <= 2 * hx and 2 * base_r + 0.1 <= 2 * hy:
+            on_top = True
+        elif robot_on_furniture:
+            steps.append(f"{rob['name']} is too big to stand on {furniture['name']}, so it stands beside it")
+        fx = 0.0 if on_top else round(reach_r + hx + 0.25, 3)        # in front of a robot on the floor
+        # on the furniture: towards one end, but never past the edge
+        robot_pos = [round(fx - min(hx - base_r - 0.05, 0.45), 3), 0.0, round(top + rob.get("below_origin", 0.0) + 0.005, 4)] \
+            if on_top else [0.0, 0.0, round(floor_z, 4)]
     else:
-        z = (rob["standing_height"] + 0.03) if rob.get("trainable") else rob.get("below_origin", 0.0) + 0.01
-        robot_pos = [0.0, 0.0, round(z, 4)]
-    placed, k = [], 0
+        robot_pos = [0.0, 0.0, round(floor_z, 4)]
+    placed = []
+    # small things go in a row: on the furniture, starting within reach of the robot; else on the floor
+    cursor_top = (robot_pos[0] + base_r + 0.12) if on_top else ((fx - hx + 0.12) if furniture else 0.0)
+    cursor_floor = base_r + 0.15
     for a in items:
         if a is furniture:
-            placed.append({"name": a["name"], "pos": [fx, 0.0, round(a["below_origin"], 4)], "static": True})
+            placed.append({"name": a["name"], "pos": [fx, 0.0, round(a.get("below_origin", 0.0), 4)], "static": True})
             continue
-        if furniture:                                # small things in a row on the furniture
-            x = (fx - 0.15 + 0.25 * k) if on_top else (fx - 0.3 + 0.25 * k)
-            pos = [round(x, 3), 0.0, round(top + a.get("below_origin", 0.0) + 0.02, 4)]
-        else:                                        # or on the floor in front of the robot
-            pos = [round(0.6 + 0.25 * k, 3), 0.0, round(a.get("below_origin", 0.0) + 0.02, 4)]
-        k += 1
-        static = max(a.get("size_m") or [0]) > 0.5
-        placed.append({"name": a["name"], "pos": pos, "static": static, "mass": a.get("mass") or 0.2})
+        ax, _ = half(a)
+        if furniture and cursor_top + 2 * ax <= fx + hx - 0.03:
+            pos = [round(cursor_top + ax, 3), 0.0, round(top + a.get("below_origin", 0.0) + 0.02, 4)]
+            cursor_top += 2 * ax + 0.08
+        else:
+            if furniture:
+                steps.append(f"{a['name']} does not fit on {furniture['name']}, so it is on the floor")
+            pos = [round(cursor_floor + ax, 3), (0.0 if not furniture else round(-(hy + 0.35), 3)),
+                   round(a.get("below_origin", 0.0) + 0.02, 4)]
+            cursor_floor += 2 * ax + 0.1
+        placed.append({"name": a["name"], "pos": pos, "static": False, "mass": a.get("mass") or 0.2})
+    # a camera that frames what was placed, however small
+    by_name = {a["name"]: a for a in items}
+    pts = [(robot_pos, reach_r, rob.get("above_origin", 0.3))] + \
+          [(p["pos"], max(half(by_name[p["name"]])), by_name[p["name"]].get("above_origin", 0.1)) for p in placed]
+    cx = (min(p[0] - r for p, r, _ in pts) + max(p[0] + r for p, r, _ in pts)) / 2
+    cy = (min(p[1] - r for p, r, _ in pts) + max(p[1] + r for p, r, _ in pts)) / 2
+    span = max(0.45, max(p[0] + r for p, r, _ in pts) - min(p[0] - r for p, r, _ in pts),
+               max(p[1] + r for p, r, _ in pts) - min(p[1] - r for p, r, _ in pts))
+    ztop = max(p[2] + up for p, _, up in pts)
+    dist = 1.1 * span + 0.35
+    view = {"lookat": [round(cx, 3), round(cy, 3), round(0.6 * ztop, 3)],
+            "eye": [round(cx + 0.35 * dist, 3), round(cy - dist, 3), round(0.6 * ztop + 0.65 * dist, 3)]}
     with _reg_lock:
         reg = registry()
         same = next((s for s in reg.get("scenes", []) if s["robot"] == rob["name"]
                      and [p["name"] for p in s["props"]] == [p["name"] for p in placed]
                      and s.get("robot_on_furniture") == on_top), None)
         sid = same["id"] if same else f"SimReady-Scene-{rob['name']}-{len(reg.get('scenes', [])) + 1}"
-        scene = {"id": sid, "robot": rob["name"], "robot_pos": robot_pos, "props": placed, "robot_on_furniture": on_top}
+        scene = {"id": sid, "robot": rob["name"], "robot_pos": robot_pos, "props": placed, "robot_on_furniture": on_top,
+                 "view": view}
         reg["scenes"] = [s for s in reg.get("scenes", []) if s["id"] != sid] + [scene]
         save_registry(reg)
     steps.append(f"built scene {sid}")
@@ -357,7 +394,10 @@ def scene_report(sid):
         checks.append({"check": "nothing blew up (all positions stay finite)", "passed": bool(r.get("finite")),
                        "detail": f"{r.get('steps')} steps simulated"})
         drop = (rb.get("start_height_m") or 0) - (rb.get("lowest_height_m") or 0)
-        held = (rb.get("worst_joint_error_rad") or 9) < 0.5 and drop < 0.5 * max(rb.get("start_height_m") or 0, 0.2)
+        # a pinned arm should hold its pose closely; a free-standing legged robot settles onto its legs
+        pinned = next((a.get("fixed_base") for a in robots() if a["name"] == scene.get("robot")), False)
+        held = (rb.get("worst_joint_error_rad") or 9) < (0.2 if pinned else 0.5) \
+            and drop < 0.5 * max(rb.get("start_height_m") or 0, 0.2)
         checks.append({"check": "the robot holds its default pose", "passed": bool(held),
                        "detail": f"largest joint error {rb.get('worst_joint_error_rad')} rad; base went from "
                                  f"{rb.get('start_height_m')} m to {rb.get('end_height_m')} m"})
@@ -374,7 +414,13 @@ def scene_report(sid):
         fr = subprocess.run([str(LAB_PYTHON), str(LAB / "frame.py"), str(vids[-1]), str(jpg)],
                             capture_output=True, text=True, timeout=120)
         if fr.returncode == 0:
-            out["video"] = str(vids[-1])
+            # copies with plain names in one folder, so the result is easy to open
+            import shutil
+            RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+            pic, vid = RESULTS_DIR / f"{sid}.jpg", RESULTS_DIR / f"{sid}.mp4"
+            shutil.copyfile(jpg, pic)
+            shutil.copyfile(vids[-1], vid)
+            out["picture"], out["video"] = str(pic), str(vid)
             out["image_jpeg_base64"] = base64.b64encode(jpg.read_bytes()).decode()
     return out
 
@@ -661,7 +707,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/assets/search":
                 self._send(200, {"service": SERVICE, "results": search(q.get("q", ""), q.get("limit", 5))})
             elif path == "/assets":
-                self._send(200, {"imported": [{k: r.get(k) for k in ("name", "trainable", "robot_type", "license",
+                self._send(200, {"imported": [{k: r.get(k) for k in ("name", "kind", "trainable", "robot_type", "license",
                                                "owner", "megabytes", "mass", "joints")} for r in robots()]})
             elif path == "/envs":
                 self._send(200, {"environments": [dict(e, algorithm="PPO (RSL-RL)", configuration=default_preset(e),

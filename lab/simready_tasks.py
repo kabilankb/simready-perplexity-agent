@@ -185,6 +185,12 @@ def _scene_cfg(scene, assets):
     from isaaclab_tasks.core.velocity.velocity_env_cfg import RoughPhysicsCfg
 
     robot = assets[scene["robot"]]
+    stiffness, damping = robot["stiffness"], robot["damping"]
+    if robot.get("fixed_base"):
+        # an arm bolted down has to hold its own links out against gravity: much stiffer than a
+        # walking robot of the same mass, and well damped
+        stiffness = min(max(40.0 * float(robot.get("mass") or 5.0), 40.0), 2000.0)
+        damping = stiffness / 10.0
     robot_cfg = ArticulationCfg(
         prim_path="{ENV_REGEX_NS}/Robot",
         spawn=sim_utils.UsdFileCfg(
@@ -195,8 +201,10 @@ def _scene_cfg(scene, assets):
         ),
         init_state=ArticulationCfg.InitialStateCfg(pos=tuple(scene["robot_pos"]),
                                                    joint_pos=robot["default_joint_pos"], joint_vel={".*": 0.0}),
-        actuators={"all": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=robot["stiffness"],
-                                              damping=robot["damping"], effort_limit_sim=robot.get("effort_limit"))},
+        actuators={"all": ImplicitActuatorCfg(
+            joint_names_expr=[".*"], stiffness=stiffness, damping=damping,
+            effort_limit_sim=(robot.get("effort_limits") if len(robot.get("effort_limits") or {}) == robot.get("joints")
+                              else robot.get("effort_limit")))},
     )
 
     fields = {
@@ -256,13 +264,11 @@ def _scene_cfg(scene, assets):
             self.decimation = 4
             self.sim.render_interval = self.decimation
             self.sim.physics.default = self.sim.physics.newton_mjwarp
-            # look at the middle of what was placed, from close enough to see a hand tool
-            pts = [scene["robot_pos"]] + [p["pos"] for p in scene.get("props", [])]
-            cx = sum(p[0] for p in pts) / len(pts)
-            cy = sum(p[1] for p in pts) / len(pts)
-            span = max(1.0, max(abs(p[0] - cx) for p in pts) * 2 + 1.0)
-            self.viewer.lookat = (cx, cy, 0.5)
-            self.viewer.eye = (cx + 0.2 * span, cy - 1.5 * span, 0.5 + 0.9 * span)
+            # the camera build_scene worked out from the sizes of what was placed
+            view = scene.get("view")
+            if view:
+                self.viewer.lookat = tuple(view["lookat"])
+                self.viewer.eye = tuple(view["eye"])
 
     EnvCfg.__name__ = f"Scene_{_safe(scene['id'])}"
     return EnvCfg

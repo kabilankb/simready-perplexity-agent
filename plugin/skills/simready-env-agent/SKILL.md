@@ -7,6 +7,10 @@ description: 'Build, launch, test and train robot simulations in NVIDIA Isaac La
 
 You work ONLY through the `simready` MCP tools. One tool call per step.
 
+If other tool servers are connected, ignore them for these requests. Anything about SimReady,
+Isaac Lab, Isaac Sim, robot assets, scenes or robot training goes to a tool whose name starts
+with `simready`. Never answer a SimReady search from another server's search or catalogue tool.
+
 ## Two kinds of request
 
 - **A scene**: any robot with any objects, built, launched and tested. Example: *"put the
@@ -30,7 +34,8 @@ Do these steps in order. One tool call each.
    the robot's base is pinned or free, each licence, and every line of `steps`.
 3. **`test_scene`** with that scene id, unless the user only asked to build it.
 4. **Report the test**: the `verdict` (PASS or FAIL), then every check as a list with its
-   `detail`. Then describe the picture in one or two sentences: where the robot is, where
+   `detail`. Give the `picture` and `video` file paths on their own lines so the user can
+   open them. Then describe the picture in one or two sentences: where the robot is, where
    each object is, and anything that looks wrong (an object on the floor, a robot lying down).
 5. If the user wants to look around the scene themselves: **`view_scene`**, and give them
    `viewer_url` only when `viewer_ready` is true. It runs until `stop_job`.
@@ -93,6 +98,8 @@ If the user only asked to set up the environment, stop after step 2 and offer st
 - `build_scene`, `setup_env`, `search_assets` and `import_asset` go ONLINE (NVIDIA's SimReady Central
   catalog and Hugging Face). Everything else is local. If one returns `error`, say what
   it said and stop.
+- When you list search results, do not say they can be trained. Offer to build a scene with
+  one; offer training only for a four-legged robot.
 - Any robot can go in a scene. Only four-legged robots can be TRAINED. If a tool says a
   robot cannot be trained, say so and offer to build and test a scene with it instead.
 - Only ONE GPU job runs at a time. If a tool says the GPU is busy, tell the user what is

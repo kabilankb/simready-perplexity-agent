@@ -175,7 +175,10 @@ def describe_articulation(info):
     forces = [j["max_force"] for j in joints if j["max_force"]]
     feet = [b for b in info["bodies"] if FOOT_RE.search(b)]
     return {"default_joint_pos": pose, "stiffness": stiffness, "damping": round(stiffness / 40.0, 2),
-            "effort_limit": round(min(forces), 2) if forces else None, "base_body": info["base_body"],
+            "effort_limit": round(min(forces), 2) if forces else None,
+            # each joint's own torque limit: a shoulder is far stronger than a wrist
+            "effort_limits": {j["name"]: round(float(j["max_force"]), 2) for j in joints if j["max_force"]},
+            "base_body": info["base_body"],
             "base_path": info["base_path"], "fixed_base": len(feet) < 2, "mass": mass, "joints": len(joints)}
 
 

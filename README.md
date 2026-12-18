@@ -10,6 +10,14 @@
 
 *DEEP Robotics Lite3, found, imported, set up and trained from one request. Asset by DEEP Robotics, CC-BY-4.0, via NVIDIA SimReady Central. Recording: [`docs/media/lite3-walk.mp4`](docs/media/lite3-walk.mp4).*
 
+## Watch it run: Nemotron 3.5 Bolt 74B on the GB10
+
+A screen recording of Perplexity Portable Computer on the Dell Pro Max with GB10, with NVIDIA Nemotron 3.5 Bolt 74B as the local model: [watch on the project page](https://kabilankb.github.io/simready-perplexity-agent/#chat) or open [`docs/media/gb10-chat.mp4`](docs/media/gb10-chat.mp4).
+
+[![Perplexity chat on the GB10: the scene test passed with all four checks](docs/media/gb10-chat-poster.jpg)](https://kabilankb.github.io/simready-perplexity-agent/#chat)
+
+Two requests in the chat. *Search SimReady Central for robot arms* calls `search_assets` and lists nine arms in 18 seconds. *Put so101_new_calib and screw driver and test it* calls `build_scene` then `test_scene`, and reports PASS with all four checks in 46 seconds.
+
 ## The prompt
 
 ```
@@ -64,6 +72,17 @@ What the test checks, and what it found on that scene:
 | The screwdriver stays where it was put | Passed, moved 1.7 cm while settling |
 
 The whole test took 21 seconds. Any robot can go in a scene: arms, grippers, humanoids and quadrupeds. A robot without feet is pinned by its base. The same request with the Lite3 quadruped standing beside the table also passed.
+
+What the first chat runs exposed, and what changed:
+
+| Small scenes | A big arm on a box |
+|---|---|
+| ![SO-101 arm on the floor with a screwdriver within reach](docs/media/scene-arm-floor.jpg) | ![UR10e arm mounted on a cardboard box, holding its arm out level](docs/media/scene-ur10e.jpg) |
+| The camera stood 7 metres from a 27 cm arm and the screwdriver lay out of reach. The camera now frames what was placed, and objects go within reach | The arm was placed past the edge of the box, and drooped. Placement now uses each asset's real footprint, and each joint gets its own torque limit: joint error fell from 0.37 to 0.09 rad |
+
+- **Results were hard to find.** The picture and video are now also copied to `~/simready-results/` under the scene's name, and the agent gives both paths.
+- **A named model was swapped for another.** Asking for an SO-101 once imported a Fanuc arm. Model names are now matched against file names, and the tool refuses rather than substitute.
+- **One session used a different tool server.** With a second MCP server connected, the model once answered a SimReady search from that server's catalogue. The skill now tells it to use only the `simready` tools for these requests.
 
 The test earned its place on the first run: the table fell through the floor and took the screwdriver with it, because a "kinematic" flag did not hold under the Newton physics engine. Fixed furniture is now created as a fixed collider instead.
 
@@ -159,7 +178,7 @@ Setup on the GB10 is the same as below, with two differences: the MCP command is
 tmux new-session -d -s simready "bash ~/simready-perplexity-agent/server/start.sh > ~/simready-server.log 2>&1"
 ```
 
-The GB10 numbers come from calling the same MCP tools directly while Nemotron was loaded and serving. The `simready` server is connected in Perplexity on the GB10, but a chat-driven run with Nemotron choosing the tools has not been recorded yet.
+The timings in these tables come from calling the same MCP tools directly while Nemotron was loaded and serving. The chat-driven run with Nemotron choosing the tools is the recording at the top. On the GB10, Perplexity serves Nemotron as a language-only model, so there it reads the test's numbers and checks, not the picture.
 
 ## The laptop
 
@@ -240,7 +259,8 @@ Put the SO-101 arm on a stainless table with a torx screwdriver, and test it.
 - **Layout is automatic and simple:** one piece of furniture, small objects in a row on top of it.
 - **Two robots tested.** Lite3 trained to a walking policy. X30 builds and trains but was not trained to completion.
 - **Rough terrain builds and runs but no policy has been trained on it to completion.**
-- **Not yet run inside the Perplexity chat.** Every result here came from calling the same MCP tools directly, and the picture reading from calling the local model with the skill as its instructions.
+- **Partly shown in the chat.** Search and scene build-and-test are recorded in the Perplexity chat on the GB10. The training flow, and the fixes listed above, were run by calling the same MCP tools directly and have not been recorded in the chat.
+- **The local model does not always see the picture.** On the GB10 Nemotron is served language-only; the picture reading was measured with PPLX 27B on the laptop.
 - **The gains are a starting point** worked out from the robot's mass, not the maker's controller gains.
 - **One algorithm.** The trials compare three PPO configurations, not different algorithms.
 - **Evaluation reads training metrics.** It is not a held-out test suite.

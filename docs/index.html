@@ -58,7 +58,7 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <p class="eyebrow">SimReady Perplexity Agent · Build with Perplexity</p>
 <h1>One prompt builds a robot training environment.</h1>
 <p class="lede">Tell Perplexity Portable Computer which robot you want and where it should walk. The agent finds it on NVIDIA SimReady Central, imports it, builds the environment you described, picks a training configuration by measuring the options, and trains it. It runs on two Dell systems: a Pro Max 16 Plus laptop with PPLX 27B, and a Pro Max with GB10 with NVIDIA Nemotron 3.5 Bolt 74B. On each, the local model and the training share one machine.</p>
-<div class="btns"><a class="p" href="https://github.com/kabilankb/simready-perplexity-agent">View the code</a><a class="s" href="#prompt">The prompt</a><a class="s" href="#scene">Build a scene</a><a class="s" href="#gb10">On the GB10</a><a class="s" href="#results">Results</a><a class="s" href="#setup">Set it up</a></div>
+<div class="btns"><a class="p" href="https://github.com/kabilankb/simready-perplexity-agent">View the code</a><a class="s" href="#chat">Watch it run</a><a class="s" href="#prompt">The prompt</a><a class="s" href="#scene">Build a scene</a><a class="s" href="#gb10">On the GB10</a><a class="s" href="#results">Results</a><a class="s" href="#setup">Set it up</a></div>
 <div class="stats">
 <div class="stat"><b>1 sentence</b><span>from a robot's name to a trained walking policy</span></div>
 <div class="stat"><b>28 s</b><span>to find, download and set up a 75 MB robot it had never seen</span></div>
@@ -66,6 +66,12 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <div class="stat"><b>0</b><span>hand-written robot configs</span></div>
 </div>
 </div></header>
+
+<section id="chat"><div class="wrap">
+<h2>Watch it run: Nemotron 3.5 Bolt 74B on the GB10</h2>
+<p class="sub">A screen recording of Perplexity Portable Computer on the Dell Pro Max with GB10, with NVIDIA Nemotron 3.5 Bolt 74B as the local model. The only edit is trimming the end.</p>
+<figure><video controls muted playsinline preload="metadata" poster="media/gb10-chat-poster.jpg"><source src="media/gb10-chat.mp4" type="video/mp4"></video><figcaption>Two requests in the chat. <b>Search SimReady Central for robot arms</b> calls <code>search_assets</code> and lists nine arms with maker and joint count in 18 seconds. <b>Put so101_new_calib and screw driver and test it</b> calls <code>build_scene</code> then <code>test_scene</code>, and reports PASS with all four checks in 46 seconds. The panel shows "You're working locally" throughout.</figcaption></figure>
+</div></section>
 
 <section id="prompt"><div class="wrap">
 <h2>The prompt</h2>
@@ -109,6 +115,16 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <div class="card"><h3>test_scene</h3><p>Launches the scene, holds the robot in its default pose, checks the physics and returns PASS or FAIL with a picture.</p></div>
 <div class="card"><h3>view_scene</h3><p>Opens the live 3D web viewer, ready in about 12 seconds, so you can look around the scene yourself.</p></div>
 </div>
+<h3>What the first chat runs exposed, and what changed</h3>
+<div class="grid2">
+<figure><img src="media/scene-arm-floor.jpg" alt="SO-101 arm on the floor with a screwdriver within reach, framed closely" style="width:100%;border-radius:12px;border:1px solid var(--line)"><figcaption><b>Small scenes were hard to see and to use.</b> The camera stood 7 metres from a 27 cm arm and the screwdriver lay out of reach. The camera now frames what was placed, and objects go within reach.</figcaption></figure>
+<figure><img src="media/scene-ur10e.jpg" alt="UR10e arm mounted on a cardboard box, holding its arm out level" style="width:100%;border-radius:12px;border:1px solid var(--line)"><figcaption><b>A big arm was placed past the edge of a box, and drooped.</b> Placement now uses each asset's real footprint, and each joint gets its own torque limit: the UR10e's joint error fell from 0.37 to 0.09 rad.</figcaption></figure>
+</div>
+<ul>
+<li><b>Results were hard to find.</b> The picture and video are now also copied to <code>~/simready-results/</code> under the scene's name, and the agent gives both paths.</li>
+<li><b>A named model was swapped for another.</b> Asking for an SO-101 once imported a Fanuc arm. Model names are now matched against file names, and the tool refuses rather than substitute.</li>
+<li><b>One session used a different tool server.</b> With a second MCP server connected, the model once answered a SimReady search from that server's catalogue. The skill now tells it to use only the <code>simready</code> tools for these requests.</li>
+</ul>
 <p style="color:var(--mute);font-size:15px;margin-top:14px">The test earned its place on the first run: the table fell through the floor and took the screwdriver with it, because a "kinematic" flag did not hold under the Newton physics engine. Fixed furniture is now created as a fixed collider instead.</p>
 </div></section>
 
@@ -217,7 +233,7 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <tr><td>Arm scene test</td><td>PASS in 21 s</td><td>PASS in 26 s</td></tr>
 <tr><td>Code changes needed</td><td>none</td><td>none</td></tr>
 </table>
-<p style="color:var(--mute);font-size:15px;margin-top:10px">The GB10 numbers come from calling the same MCP tools directly while Nemotron was loaded and serving. The <code>simready</code> server is connected in Perplexity on the GB10, but a chat-driven run with Nemotron choosing the tools has not been recorded yet.</p>
+<p style="color:var(--mute);font-size:15px;margin-top:10px">The timings in these tables come from calling the same MCP tools directly while Nemotron was loaded and serving. The chat-driven run with Nemotron choosing the tools is the <a href="#chat">recording above</a>. On the GB10, Perplexity serves Nemotron as a language-only model, so there it reads the test's numbers and checks, not the picture.</p>
 </div></section>
 
 <section><div class="wrap">
@@ -268,7 +284,8 @@ Arguments:  /home/YOU/simready-perplexity-agent/mcp/simready-mcp.mjs</code></pre
 <li><b>Scenes tested:</b> an arm on a table with a tool, and a quadruped beside the same table. Humanoids and grippers are untested in scenes.</li>
 <li><b>Two robots tested.</b> Lite3 trained to a walking policy. X30 builds and trains but was not trained to completion.</li>
 <li><b>Rough terrain builds and runs, but no policy has been trained on it to completion.</b></li>
-<li><b>Not yet run inside the Perplexity chat.</b> Every result here came from calling the same MCP tools directly, and the picture reading from calling the local model with the skill as its instructions.</li>
+<li><b>Partly shown in the chat.</b> Search and scene build-and-test are recorded in the Perplexity chat on the GB10. The training flow, and the fixes listed above, were run by calling the same MCP tools directly and have not been recorded in the chat.</li>
+<li><b>The local model does not always see the picture.</b> On the GB10 Nemotron is served language-only; the picture reading was measured with PPLX 27B on the laptop.</li>
 <li><b>The gains are a starting point</b> worked out from the robot's mass, not the maker's controller gains.</li>
 <li><b>One algorithm.</b> The trials compare three PPO configurations, not different algorithms.</li>
 </ul>
