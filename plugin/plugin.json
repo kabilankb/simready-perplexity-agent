@@ -1,0 +1,8 @@
+{
+  "name": "simready-env-agent",
+  "display_name": "SimReady Perplexity Agent",
+  "version": "1.0.0",
+  "description": "One prompt builds a robot training environment: finds the robot on NVIDIA SimReady Central, imports it, sets up the environment you described, picks a training configuration by short trials, and trains it on the local PPLX 27B model and your own GPU. Needs the local simready MCP server (Settings > MCP servers).",
+  "author": "Kabilan KB",
+  "license": "Apache-2.0"
+}

@@ -1,0 +1,17 @@
+simready-perplexity-agent
+Copyright 2026 Kabilan KB
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Referenced at run time, not included:
+- Perplexity Portable Computer and the PPLX 27B local model (Perplexity AI)
+- NVIDIA SimReady Central, its search service and the assets it lists. Every asset keeps
+  the licence its maker declared; this project downloads assets to a folder that is not
+  committed and does not redistribute them.
+- NVIDIA Isaac Lab 3 and the Newton physics engine; RSL-RL
+
+Media in docs/media shows the DEEP Robotics Lite3, an asset by DEEP Robotics published on
+SimReady Central under CC-BY-4.0.
+
+An independent community project. Not an official product of Dell Technologies, NVIDIA,
+Perplexity or DEEP Robotics, and none of them endorse it. Product names belong to their owners.

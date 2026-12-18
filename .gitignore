@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+# downloaded SimReady packages and what was read from them: each asset keeps its maker's licence
+assets/
+# training logs written by the server
+runs/
+.DS_Store

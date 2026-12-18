@@ -1,0 +1,196 @@
+# SimReady Perplexity Agent
+
+[![Self-test](https://github.com/kabilankb/simready-perplexity-agent/actions/workflows/selftest.yml/badge.svg)](https://github.com/kabilankb/simready-perplexity-agent/actions/workflows/selftest.yml)
+
+**One prompt builds a robot training environment.** Tell Perplexity Portable Computer which robot you want and where it should walk. The agent finds the robot on NVIDIA SimReady Central, imports it, builds the environment you described, picks a training configuration by measuring the options, and trains it, on the local PPLX 27B model and the single GPU of a Dell laptop.
+
+**[Project page](https://kabilankb.github.io/simready-perplexity-agent/)** · [Setup](#setup) · [Results](#results-on-the-laptop) · [How it works](#how-it-works) · [Limits](#limits)
+
+![DEEP Robotics Lite3 walking, shown as a motion trail](docs/media/lite3-trail.jpg)
+
+*DEEP Robotics Lite3, found, imported, set up and trained from one request. Asset by DEEP Robotics, CC-BY-4.0, via NVIDIA SimReady Central. Recording: [`docs/media/lite3-walk.mp4`](docs/media/lite3-walk.mp4).*
+
+## The prompt
+
+```
+Set up the Lite3 on flat ground, pick the best algorithm and train it.
+```
+
+That one sentence becomes six steps, each a single tool call:
+
+| Step | Tool | What it does |
+|---|---|---|
+| 1 | `setup_env` | Searches SimReady Central, downloads the robot at a pinned revision, reads it from its USD, builds the environment |
+| 2 | `pick_algorithm` | Trains each candidate configuration for a short while and keeps the one that learned most |
+| 3 | `algorithm_report` | Shows each configuration's reward and fall rate, and the winner |
+| 4 | `train` | Trains with the winner |
+| 5 | `evaluate_run` | Judges the result: reward trend, share of episodes that fell or survived |
+| 6 | `watch_policy` | Records the robot and returns a picture the local model can read |
+
+What you can say in the prompt:
+
+| You say | What changes |
+|---|---|
+| a robot name, or just "a quadruped robot" | which asset is found and imported |
+| "flat" / "rough", "stairs", "slopes", "outdoor" | flat ground, or rough terrain scaled to the robot's size |
+| "at 1.5 m/s" | the top commanded walking speed (0.2 to 3.0 m/s) |
+| "no pushes" | turns off the random shoves used to teach recovery |
+
+## The problem
+
+A simulation-ready robot file is not a training environment. Between the two sits work only a specialist does: reading the robot's joints and limits, choosing a standing pose and gains, naming its feet and root body for the rewards and sensors, scaling terrain to its size, and choosing training settings. Each robot needs a hand-written config.
+
+NVIDIA's [SimReady Central](https://huggingface.co/spaces/nvidia/simready-central) now puts makers' robots in one searchable catalog with consistent metadata. This project closes the remaining gap, for students, small labs and robot makers who want to see their robot walk without writing that config.
+
+## Results on the laptop
+
+Measured on 18 December 2026 on the laptop below, with PPLX 27B loaded in Perplexity the whole time.
+
+### One request, start to finish: Lite3 on flat ground
+
+| Step | Result | Time |
+|---|---|---:|
+| Find and import | Lite3 by DEEP Robotics, CC-BY-4.0, 36.9 MB, 16 files, sizes checked | 3 s, files cached |
+| Read from the USD | 17 bodies, 12 revolute joints with limits and torque limits, four feet, root body, 11.9 kg | included |
+| Derived | Standing pose (knee 1.55 rad, thigh −0.77 rad), standing height 0.31 m, starting gains from the mass | included |
+| Pick the configuration | Three trials of 80 iterations each, 4,096 robots | 3 min 11 s |
+| Train with the winner | 600 iterations, 4,096 robots, 149,000 simulation steps per second | 6 min 43 s |
+| Outcome | Mean reward 40.1. 98.9% of episodes ran to the end, 1.1% ended in a fall | |
+| Watch | Measured motion: KEPT MOVING (1.18). PPLX 27B: "a row of copies of the robot spread out along the floor… none of them is lying on the floor" | 31 s |
+
+### The trials
+
+| Configuration | Reward after 80 iterations | Episodes ending in a fall | Time |
+|---|---:|---:|---:|
+| `compact`: PPO, 3×128 network | 5.90 | 63% | 53 s |
+| `wide`: PPO, 512-256-128 network | 8.23 | 62% | 68 s |
+| **`wide_steady`**: the same network, half the exploration bonus | **9.86** | **38%** | 69 s |
+
+The algorithm is PPO from RSL-RL in every case: it is what Isaac Lab ships for thousands of robots in parallel, and the only training library installed here. What the trials choose is its configuration. "Best" means best of these three, measured on this environment.
+
+### A second robot and rough terrain
+
+- **X30 on rough terrain at 1.5 m/s.** One `setup_env` call found the X30 (DEEP Robotics, 55.8 kg), downloaded its 74.7 MB package and built the environment in 28 seconds.
+- **Rough-terrain trials were inconclusive, and the tool said so.** After 80 iterations every configuration still fell in every episode. The report sets `conclusive: false`, keeps Isaac Lab's default and explains why, instead of naming a winner from noise.
+- **X30 on flat ground is learning but not finished.** After 300 iterations its reward was rising and 36% of episodes ran to the end.
+- **Peak GPU memory** during the trials was 23.9 GB of 24.5 GB.
+
+## How it works
+
+```
+You ──► Perplexity Portable Computer ──► simready MCP server ──► local server ──► Isaac Lab 3
+        (harness, Local mode)            (13 tools, stdio)       127.0.0.1:5571   Newton + RSL-RL
+              ▲                          + skill                      │
+              ▼                                                       ▼ only for search and import
+          PPLX 27B (same GPU)                              NVIDIA SimReady Central · Hugging Face
+```
+
+- **`lab/simready_import.py`** downloads a package through SimReady Central's manifest and reads the robot from the USD with OpenUSD: bodies, joints, limits, drive limits, mass, feet and root body. It derives a standing pose from the joint limits: a knee is a joint whose range excludes zero, and the thigh is set to half the knee angle so the foot sits under the hip.
+- **`lab/simready_tasks.py`** turns each environment request into an Isaac Lab task. It starts from Isaac Lab's stock velocity-tracking environment and swaps in the robot, its body names, the terrain, the speed range and the pushes.
+- **`server/simready_server.py`** is a standard-library Python server: search, import, environment specs, the trials, one GPU job at a time, log parsing and checkpoints.
+- **`mcp/simready-mcp.mjs`** exposes 13 tools to Perplexity. Environment ids are offered as a fixed list.
+- **`plugin/`** holds the skill that turns one request into the six steps.
+
+Nothing here is specific to one robot. The two robots tested store their bodies at different depths in the USD, and the same code handled both after it was taught to follow the asset's own structure.
+
+**What goes online:** `setup_env`, `search_assets` and `import_asset` contact NVIDIA's SimReady Central search service and download from Hugging Face. They send your search words and nothing else. Training, trials, evaluation and watching are local, and no cloud model is called at any point.
+
+## The machine
+
+| Component | Specification |
+|---|---|
+| System | Dell Pro Max 16 Plus (MB16250) |
+| GPU | NVIDIA RTX PRO 5000 Blackwell Generation Laptop GPU, 24 GB |
+| CPU / memory | Intel Core Ultra 9 285HX, 128 GB |
+| Operating system | Ubuntu 24.04.4 LTS, NVIDIA driver 595.99 |
+| Harness and model | Perplexity Portable Computer 26.12.1, Local mode, PPLX 27B |
+| Simulation and training | Isaac Lab 3.0, Newton physics, PyTorch 2.11, RSL-RL 5.5 |
+
+## Setup
+
+You need an NVIDIA RTX GPU with 24 GB or more, Ubuntu, Node.js 18+ and Python 3.
+
+**1. Install Perplexity Portable Computer** and download PPLX 27B under Settings → Local Inference.
+
+```bash
+sudo curl -fsSL https://packages.perplexity.ai/perplexity.gpg -o /usr/share/keyrings/perplexity.gpg
+echo "deb [signed-by=/usr/share/keyrings/perplexity.gpg] https://packages.perplexity.ai/deb stable main" | sudo tee /etc/apt/sources.list.d/perplexity.list
+sudo apt-get update && sudo apt-get install perplexity
+```
+
+**2. Install Isaac Lab 3** with [uv](https://docs.astral.sh/uv/).
+
+```bash
+git clone https://github.com/isaac-sim/IsaacLab ~/IsaacLab
+cd ~/IsaacLab && UV_HTTP_TIMEOUT=600 uv sync
+uv pip install moviepy          # for the recordings
+```
+
+**3. Get this project and check it.** The self-test needs no GPU, no Isaac Lab and no network.
+
+```bash
+git clone https://github.com/kabilankb/simready-perplexity-agent ~/simready-perplexity-agent
+cd ~/simready-perplexity-agent
+server/selftest.sh
+```
+
+**4. Start the server** in a terminal and leave it running.
+
+```bash
+server/start.sh
+```
+
+It looks for Isaac Lab in `~/IsaacLab`. Override with `SIMREADY_LAB_DIR` and `SIMREADY_LAB_PYTHON`.
+
+**5. Add the MCP server in Perplexity:** Settings → MCP servers → Add MCP server → Local (stdio).
+
+| Field | Value |
+|---|---|
+| Name | `simready` |
+| Command | the absolute path from `which node`, for example `/usr/bin/node` |
+| Arguments | `/home/YOU/simready-perplexity-agent/mcp/simready-mcp.mjs` |
+
+**6. Import the skill:** Plugins → upload `dist/simready-plugin.zip`.
+
+**7. Ask.** Start a new session, pick PPLX 27B under Local, and try:
+
+```
+Set up the Lite3 on flat ground, pick the best algorithm and train it.
+```
+
+Then: `what did the trials show?`, `did it learn?`, `show me the robot`.
+
+## Limits
+
+- **Four-legged robots only.** A humanoid (DEEP Robotics DR02) and a gripper (Robotiq Hand-E) import correctly, and the tools say plainly that no environment can be built for them.
+- **Two robots tested.** Lite3 trained to a walking policy. X30 builds and trains but was not trained to completion.
+- **Rough terrain builds and runs but no policy has been trained on it to completion.**
+- **Not yet run inside the Perplexity chat.** Every result here came from calling the same MCP tools directly, and the picture reading from calling the local model with the skill as its instructions.
+- **The gains are a starting point** worked out from the robot's mass, not the maker's controller gains.
+- **One algorithm.** The trials compare three PPO configurations, not different algorithms.
+- **Evaluation reads training metrics.** It is not a held-out test suite.
+
+## Repository layout
+
+```
+server/   simready_server.py, start.sh, selftest.sh
+mcp/      simready-mcp.mjs            the 13 tools
+plugin/   plugin.json + skills/simready-env-agent/SKILL.md
+lab/      simready_import.py          SimReady package → local files + robot description
+          simready_tasks.py           environment request → Isaac Lab task
+          launch.py                   runs the isaaclab CLI with those tasks registered
+          motion_trail.py             recording → one picture the local model can read
+docs/     the project page
+```
+
+Downloaded assets go to `assets/` and training logs to `runs/`. Neither is committed.
+
+## Credits
+
+[NVIDIA SimReady Central](https://huggingface.co/spaces/nvidia/simready-central) and the makers who publish there, [Isaac Lab](https://github.com/isaac-sim/IsaacLab), [Newton](https://github.com/newton-physics/newton) and [RSL-RL](https://github.com/leggedrobotics/rsl_rl). The Lite3 and X30 assets are by DEEP Robotics (CC-BY-4.0).
+
+An independent community project by Kabilan KB. Not an official product of Dell Technologies, NVIDIA, Perplexity or DEEP Robotics.
+
+## License
+
+Apache 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Each imported asset keeps its maker's licence.

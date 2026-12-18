@@ -1,0 +1,557 @@
+#!/usr/bin/env python3
+"""SimReady Perplexity Agent: the local server behind the MCP tools.
+
+One prompt in Perplexity becomes: find the robot on NVIDIA SimReady Central, import it,
+build the environment that was described, pick a training configuration by short trials,
+train, and check the result. This server does the deterministic work for each step.
+
+    GET  /status                      is a GPU job running
+    GET  /assets/search?q=&limit=     search SimReady Central            (online)
+    GET  /assets                      robots imported on this machine
+    GET  /envs                        environments built so far
+    GET  /presets                     the PPO configurations the trials choose between
+    GET  /algorithm?env=              progress / result of the trials for an environment
+    GET  /training[?log=]             metrics of the running or latest training run
+    GET  /runs  /checkpoints?env=     past runs, trained checkpoints
+    GET  /trail                       the newest recording as one motion-trail picture
+    POST /assets/import {url}         download a package and read the robot    (online)
+    POST /setup {robot, terrain, max_speed, pushes}   search + import + build, in one call
+    POST /envs/create {robot, terrain, max_speed, pushes}
+    POST /algorithm/pick {env, trial_iterations}
+    POST /train {env, iterations, num_envs, preset, checkpoint}
+    POST /record {env, checkpoint, steps}
+    POST /stop
+
+Standard library only. One GPU job at a time. Listens on 127.0.0.1.
+"""
+import base64
+import json
+import os
+import re
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from urllib.parse import unquote_plus, urlencode
+
+ROOT = Path(os.environ.get("SIMREADY_AGENT_DIR", Path(__file__).resolve().parents[1]))
+LAB = ROOT / "lab"
+ASSETS_DIR = Path(os.environ.get("SIMREADY_ASSETS", ROOT / "assets"))
+REGISTRY = ASSETS_DIR / "registry.json"
+LOG_DIR = ROOT / "runs"
+SERVICE = os.environ.get("SIMREADY_SERVICE", "https://nvidia-simready-central.hf.space")
+HOST = os.environ.get("SIMREADY_HOST", "127.0.0.1")
+PORT = int(os.environ.get("SIMREADY_PORT", "5571"))
+
+
+def _find_isaac_lab():
+    for d in (os.environ.get("SIMREADY_LAB_DIR"), "~/IsaacLab", "~/projects/isaac-sim/IsaacLab-develop"):
+        if d and (Path(d).expanduser() / "source" / "isaaclab").is_dir():
+            return Path(d).expanduser()
+    return Path("~/IsaacLab").expanduser()
+
+
+LAB_DIR = _find_isaac_lab()
+LAB_PYTHON = Path(os.environ.get("SIMREADY_LAB_PYTHON") or (LAB_DIR / ".venv" / "bin" / "python"))
+os.environ.setdefault("OMNI_KIT_ACCEPT_EULA", "YES")
+
+# The algorithm is PPO (RSL-RL), the one Isaac Lab ships for massively parallel locomotion.
+# What is worth choosing between is its configuration, so the trials compare these.
+PRESETS = {
+    "compact": {"what": "PPO, 3x128 network. Isaac Lab's choice for flat ground: fastest to train.",
+                "overrides": ["agent.actor.hidden_dims=[128,128,128]", "agent.critic.hidden_dims=[128,128,128]"]},
+    "wide": {"what": "PPO, 512-256-128 network. Isaac Lab's choice for rough terrain: more capacity.",
+             "overrides": ["agent.actor.hidden_dims=[512,256,128]", "agent.critic.hidden_dims=[512,256,128]"]},
+    "wide_steady": {"what": "PPO, 512-256-128 network with half the exploration bonus: steadier, slower to explore.",
+                    "overrides": ["agent.actor.hidden_dims=[512,256,128]", "agent.critic.hidden_dims=[512,256,128]",
+                                  "agent.algorithm.entropy_coef=0.005"]},
+}
+
+
+class Refused(RuntimeError):
+    """A request that cannot be done, with a message meant for the user."""
+
+
+# --------------------------------------------------------------------------- registry
+_reg_lock = threading.Lock()
+
+
+def registry():
+    try:
+        return json.loads(REGISTRY.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_registry(reg):
+    ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    REGISTRY.write_text(json.dumps(reg, indent=1))
+
+
+def robots():
+    return registry().get("robots", [])
+
+
+def envs():
+    return registry().get("envs", [])
+
+
+def env_by_id(env_id):
+    return next((e for e in envs() if e["id"] == env_id), None)
+
+
+# --------------------------------------------------------------------------- SimReady Central
+def search(query, limit=5):
+    """The one call that sends anything out: the search words go to NVIDIA's public catalog."""
+    url = f"{SERVICE}/search?" + urlencode({"description": query, "limit": max(1, min(int(limit), 10)),
+                                            "return_metadata": "true", "return_root_prims": "true"})
+    with urllib.request.urlopen(url, timeout=60) as r:
+        hits = json.load(r)
+    out = []
+    for h in hits:
+        props = ((h.get("root_prims") or [{}])[0].get("properties") or {})
+        m = re.search(r"/datasets/([^/]+)/([^/]+)/blob/([0-9a-f]+)/(.*)$", h.get("url", ""))
+        joints = props.get("isaac:physics:robotJoints")
+        out.append({"name": props.get("simready_metadata_asset_name") or (Path(m.group(4)).stem if m else None),
+                    "by": props.get("simready_metadata_author") or (m.group(1) if m else None),
+                    "type": props.get("isaac:robotType") or props.get("simready_metadata_asset_type"),
+                    "license": props.get("simready_metadata_asset_license"),
+                    "mass_kg": round(float(props["simready_metadata_mass"]), 2) if props.get("simready_metadata_mass") else None,
+                    "joints": len(joints.split(",")) if joints else None,
+                    "url": h.get("url")})
+    return out
+
+
+def import_asset(url, max_mb=600):
+    if not LAB_PYTHON.exists():
+        raise Refused(f"Isaac Lab python not found at {LAB_PYTHON}; set SIMREADY_LAB_DIR or SIMREADY_LAB_PYTHON")
+    r = subprocess.run([str(LAB_PYTHON), str(LAB / "simready_import.py"), url, "--assets-dir", str(ASSETS_DIR),
+                        "--max-mb", str(max_mb)], capture_output=True, text=True, timeout=1500)
+    try:
+        return json.loads((r.stdout.strip().splitlines() or [""])[-1])
+    except json.JSONDecodeError:
+        raise Refused(f"import failed: {(r.stderr or r.stdout).strip()[-400:]}")
+
+
+# --------------------------------------------------------------------------- environments
+def create_env(robot, terrain="flat", max_speed=1.0, pushes=True):
+    rob = next((r for r in robots() if r["name"].lower() == str(robot).lower()), None)
+    if rob is None:
+        raise Refused(f"robot '{robot}' is not imported; imported: {[r['name'] for r in robots()]}")
+    if not rob.get("trainable"):
+        raise Refused(f"{rob['name']} was imported but cannot be trained: environments cover four-legged robots only")
+    terrain = str(terrain or "flat").lower()
+    if terrain not in ("flat", "rough"):
+        raise Refused("terrain must be 'flat' or 'rough'")
+    speed = float(max_speed or 1.0)
+    if not 0.2 <= speed <= 3.0:
+        raise Refused("max_speed must be between 0.2 and 3.0 m/s")
+    pushes = bool(pushes)
+    env_id = f"SimReady-{rob['name']}-{terrain.capitalize()}"
+    if abs(speed - 1.0) > 1e-6:
+        env_id += f"-{speed:g}mps".replace(".", "p")
+    if not pushes:
+        env_id += "-NoPush"
+    env = {"id": env_id, "robot": rob["name"], "terrain": terrain, "max_speed": speed, "pushes": pushes}
+    with _reg_lock:
+        reg = registry()
+        old = next((e for e in reg.get("envs", []) if e["id"] == env_id), {})
+        env.update({k: old[k] for k in ("preset", "trials") if k in old})    # keep an earlier choice
+        reg["envs"] = [e for e in reg.get("envs", []) if e["id"] != env_id] + [env]
+        save_registry(reg)
+    return env
+
+
+def setup(robot, terrain="flat", max_speed=1.0, pushes=True):
+    """One call from one prompt: find the robot (locally, else on SimReady Central), import it,
+    and build the environment that was described."""
+    steps, found = [], next((r for r in robots() if r["name"].lower() == str(robot).lower()), None)
+    alternatives = []
+    if found is None:
+        # a bare model name ("X30") searches poorly on its own, so say what kind of thing it is
+        query = robot if re.search(r"robot|quadruped|legged|dog", str(robot), re.I) else f"{robot} quadruped robot"
+        hits = search(query, 8)
+        steps.append(f"searched SimReady Central for '{query}': {len(hits)} results")
+        words = re.sub(r"[^a-z0-9]", "", str(robot).lower())
+        pick = next((h for h in hits if h["name"] and re.sub(r"[^a-z0-9]", "", h["name"].lower()) in words), None) \
+            or next((h for h in hits if (h.get("type") or "").lower() == "quadruped"), None)
+        alternatives = [f"{h['name']} ({h.get('type')}, {h.get('by')})" for h in hits if h is not pick]
+        if pick is None:
+            raise Refused(f"no four-legged robot found for '{robot}'. Results: {alternatives}")
+        imp = import_asset(pick["url"])
+        if imp.get("error"):
+            raise Refused(imp["error"])
+        steps.append(f"imported {imp['imported']} ({imp['megabytes']} MB, licence {imp['license']}) from {imp['from']}")
+        if not imp.get("trainable"):
+            raise Refused(f"{imp['imported']} was imported, but {imp['notes'][0]}. Other results: {alternatives}")
+        found = next(r for r in robots() if r["name"] == imp["imported"])
+    else:
+        steps.append(f"{found['name']} was already imported")
+    env = create_env(found["name"], terrain, max_speed, pushes)
+    steps.append(f"built environment {env['id']}")
+    default = "wide" if env["terrain"] == "rough" else "compact"
+    return {"env": env["id"], "robot": found["name"], "by": found.get("owner"), "license": found.get("license"),
+            "mass_kg": found.get("mass"), "joints": found.get("joints"), "feet": found.get("feet"),
+            "standing_height_m": found.get("standing_height"),
+            "terrain": env["terrain"], "max_speed_mps": env["max_speed"], "pushes": env["pushes"],
+            "algorithm": f"PPO (RSL-RL), configuration '{env.get('preset') or default}'"
+                         + ("" if env.get("preset") else " by default; pick_algorithm tests the alternatives"),
+            "steps": steps, "other_results": alternatives[:5],
+            "notes": ["gains are a mass-based starting point, not the maker's controller gains"]}
+
+
+# --------------------------------------------------------------------------- jobs
+job = {"process": None, "pid": None, "kind": None, "label": None, "start_time": None, "log_file": None}
+TRIALS = {"status": "idle"}
+
+
+def job_running():
+    p = job["process"]
+    if p is None:
+        return False
+    if p.poll() is not None:
+        job["process"] = None
+        return False
+    return True
+
+
+def busy():
+    return job_running() or TRIALS.get("status") == "running"
+
+
+def start_job(kind, label, cmd):
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log_file = LOG_DIR / f"{kind}_{label}_{int(time.time())}.log"
+    with open(log_file, "w") as lf:
+        try:
+            proc = subprocess.Popen(cmd, cwd=str(LAB_DIR), stdout=lf, stderr=subprocess.STDOUT)
+        except OSError as e:
+            raise Refused(f"could not launch {cmd[0]}: {e.strerror or e}")
+    job.update(process=proc, pid=proc.pid, kind=kind, label=label, start_time=time.time(), log_file=str(log_file))
+    return {"status": "started", "kind": kind, "env": label, "log": log_file.name}
+
+
+def stop_job():
+    TRIALS["cancel"] = True
+    if not job_running():
+        return {"status": "no job running"}
+    p = job["process"]
+    p.send_signal(signal.SIGTERM)
+    try:
+        p.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        p.kill()
+    job["process"] = None
+    return {"status": "stopped", "kind": job["kind"], "env": job["label"]}
+
+
+def lab_cmd(verb, env_id, extra):
+    if not LAB_PYTHON.exists():
+        raise Refused(f"Isaac Lab python not found at {LAB_PYTHON}; set SIMREADY_LAB_DIR or SIMREADY_LAB_PYTHON")
+    return [str(LAB_PYTHON), str(LAB / "launch.py"), verb, "--rl_library", "rsl_rl", f"--task={env_id}"] + extra
+
+
+def default_preset(env):
+    return env.get("preset") or ("wide" if env["terrain"] == "rough" else "compact")
+
+
+def train(env_id, iterations=600, num_envs=4096, preset=None, checkpoint=None):
+    env = env_by_id(env_id)
+    if env is None:
+        raise Refused(f"unknown environment {env_id}; built so far: {[e['id'] for e in envs()]}")
+    preset = preset or default_preset(env)
+    if preset not in PRESETS:
+        raise Refused(f"unknown configuration '{preset}'; choose from {list(PRESETS)}")
+    extra = [f"--num_envs={int(num_envs)}", f"--max_iterations={int(iterations)}"]
+    if checkpoint:
+        extra.append(f"--checkpoint={resolve_checkpoint(env_id, checkpoint)}")
+    info = start_job("train", env_id, lab_cmd("train", env_id, extra + PRESETS[preset]["overrides"]))
+    info.update({"algorithm": "PPO (RSL-RL)", "configuration": preset, "robots": int(num_envs),
+                 "iterations": int(iterations)})
+    return info
+
+
+def pick_algorithm(env_id, trial_iterations=80, num_envs=4096):
+    """Train each PPO configuration for a short while and keep the one that learned most."""
+    env = env_by_id(env_id)
+    if env is None:
+        raise Refused(f"unknown environment {env_id}; built so far: {[e['id'] for e in envs()]}")
+    TRIALS.clear()
+    TRIALS.update(status="running", env=env_id, trial_iterations=int(trial_iterations), results=[], current=None,
+                  cancel=False, started=time.time())
+
+    def run():
+        for name, preset in PRESETS.items():
+            if TRIALS.get("cancel"):
+                break
+            TRIALS["current"] = name
+            t0 = time.time()
+            try:
+                info = start_job("trial", f"{env_id}_{name}", lab_cmd("train", env_id, [
+                    f"--num_envs={int(num_envs)}", f"--max_iterations={int(trial_iterations)}",
+                    f"--run_name=trial_{name}"] + preset["overrides"]))
+                job["process"].wait()
+                m = parse_training_log(LOG_DIR / info["log"])
+            except Exception as e:      # one failed trial must not lose the others
+                m = {"error": str(e)}
+            TRIALS["results"].append({"configuration": name, "what": preset["what"],
+                                      "mean_reward": m.get("mean_reward"), "fell_over": m.get("fell_over"),
+                                      "mean_episode_length": m.get("mean_episode_length"),
+                                      "iterations": m.get("iteration"), "seconds": round(time.time() - t0),
+                                      "error": (m.get("error") or "")[-200:] or None})
+        done = [r for r in TRIALS["results"] if r["mean_reward"] is not None and not r["error"]]
+        TRIALS["current"] = None
+        if TRIALS.get("cancel") or not done:
+            TRIALS["status"] = "cancelled" if TRIALS.get("cancel") else "failed"
+            return
+        best = max(done, key=lambda r: (r["mean_reward"], -(r["fell_over"] or 0)))
+        # A winner only means something if somebody learned. If every configuration still falls
+        # in nearly every episode, the differences are noise: say so and keep the default.
+        learned = [r for r in done if (r["fell_over"] if r["fell_over"] is not None else 1.0) < 0.9]
+        if not learned:
+            fallback = "wide" if env["terrain"] == "rough" else "compact"
+            best = next((r for r in done if r["configuration"] == fallback), best)
+            TRIALS.update(status="done", winner=best["configuration"], conclusive=False,
+                          why=f"no configuration learned to stay up within {trial_iterations} iterations, so the trials "
+                              f"cannot tell them apart; keeping Isaac Lab's default for {env['terrain']} terrain. "
+                              f"Run longer trials, or train and judge the result")
+        else:
+            TRIALS.update(status="done", winner=best["configuration"], conclusive=True,
+                          why=f"highest mean reward after {trial_iterations} iterations ({best['mean_reward']})")
+        with _reg_lock:
+            reg = registry()
+            for e in reg.get("envs", []):
+                if e["id"] == env_id:
+                    e["preset"], e["trials"] = best["configuration"], TRIALS["results"]
+            save_registry(reg)
+
+    threading.Thread(target=run, daemon=True).start()
+    return {"status": "started", "env": env_id, "testing": list(PRESETS), "trial_iterations": int(trial_iterations),
+            "note": "takes a few minutes; ask for the algorithm report when it is done"}
+
+
+def algorithm_report(env_id=None):
+    if TRIALS.get("status") in ("running", "done", "failed", "cancelled") and (not env_id or TRIALS.get("env") == env_id):
+        out = {k: TRIALS.get(k) for k in ("status", "env", "current", "results", "winner", "conclusive", "why", "trial_iterations")}
+        if TRIALS["status"] == "running":
+            out["elapsed_seconds"] = round(time.time() - TRIALS["started"])
+        return out
+    env = env_by_id(env_id) if env_id else None
+    if env and env.get("trials"):
+        return {"status": "done", "env": env_id, "winner": env.get("preset"), "results": env["trials"]}
+    return {"status": "not run", "env": env_id, "default": default_preset(env) if env else None,
+            "note": "PPO (RSL-RL) is used either way; pick_algorithm tests its configurations"}
+
+
+# --------------------------------------------------------------------------- reading runs
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+_ITER = re.compile(r"Learning iteration (\d+)/(\d+)")
+_REWARD = re.compile(r"^\s*Mean reward:\s*(-?[\d.]+)", re.M)
+_EPLEN = re.compile(r"^\s*Mean episode length:\s*(-?[\d.]+)", re.M)
+_TERM = re.compile(r"Episode_Termination/(\w+):\s*(-?[\d.]+)")
+_ETA = re.compile(r"ETA:\s*([\d:]+)")
+_ITER_TIME = re.compile(r"Iteration time:\s*([\d.]+)s")
+_FALL_TERMS = ("fell_over", "base_contact", "illegal_contact", "bad_orientation", "base_height")
+
+
+def parse_training_log(path):
+    text = _ANSI.sub("", Path(path).read_text(errors="replace"))
+    iters = _ITER.findall(text)
+    rewards = [float(x) for x in _REWARD.findall(text)]
+    terms = dict(_TERM.findall(text))
+    pick = lambda rx: (rx.findall(text) or [None])[-1]
+    n = max(1, len(rewards) // 12)
+    out = {"log": Path(path).name, "env": Path(path).stem.split("_", 1)[-1].rsplit("_", 1)[0],
+           "iteration": int(iters[-1][0]) if iters else None, "max_iterations": int(iters[-1][1]) if iters else None,
+           "mean_reward": rewards[-1] if rewards else None, "reward_curve": rewards[::n][-12:],
+           "mean_episode_length": float(pick(_EPLEN)) if pick(_EPLEN) else None,
+           "fell_over": round(sum(float(terms[k]) for k in _FALL_TERMS if k in terms), 4) if terms else None,
+           "survived_to_time_out": float(terms["time_out"]) if "time_out" in terms else None,
+           "eta": pick(_ETA), "iteration_time_s": float(pick(_ITER_TIME)) if pick(_ITER_TIME) else None,
+           "finished": "Training time:" in text}
+    if "Traceback (most recent call last):" in text:
+        out["error"] = text.split("Traceback (most recent call last):")[-1].strip()[-600:]
+    return out
+
+
+def list_runs(kind="train_"):
+    logs = sorted(LOG_DIR.glob(f"{kind}*.log"), key=lambda p: p.stat().st_mtime, reverse=True) if LOG_DIR.exists() else []
+    return [p for p in logs if p.stat().st_size > 2000]
+
+
+def training(log=None):
+    lf = (LOG_DIR / Path(log).name) if log else (
+        Path(job["log_file"]) if job_running() and job["kind"] == "train" else (list_runs() or [None])[0])
+    if not lf or not Path(lf).exists():
+        return {"error": "no training run yet"}
+    m = parse_training_log(lf)
+    m["running"] = job_running() and str(lf) == job.get("log_file")
+    return m
+
+
+def checkpoints(env_id):
+    """Trained runs of an environment, most-trained first (trial runs come last)."""
+    runs = []
+    for rj in (LAB_DIR / "logs").glob("*/*/*/run.json"):
+        try:
+            if json.loads(rj.read_text()).get("task") != env_id:
+                continue
+        except (OSError, json.JSONDecodeError):
+            continue
+        models = [(int(m.stem.split("_")[1]), m) for m in rj.parent.glob("model_*.pt") if m.stem.split("_")[1].isdigit()]
+        if models:
+            it, path = max(models)
+            runs.append({"run": rj.parent.name, "iteration": it, "checkpoint": str(path), "mtime": path.stat().st_mtime})
+    return sorted(runs, key=lambda r: ("trial_" in r["run"], -r["iteration"], -r["mtime"]))
+
+
+def resolve_checkpoint(env_id, requested):
+    if requested and requested != "best":
+        return requested
+    runs = checkpoints(env_id)
+    if not runs:
+        raise Refused(f"{env_id} has no trained checkpoint yet; train it first")
+    return runs[0]["checkpoint"]
+
+
+def record(env_id, checkpoint=None, steps=300):
+    if env_by_id(env_id) is None:
+        raise Refused(f"unknown environment {env_id}")
+    ck = resolve_checkpoint(env_id, checkpoint or "best")
+    info = start_job("record", env_id, lab_cmd("play", env_id, [
+        "--num_envs=4", f"--checkpoint={ck}", "--video", f"--video_length={int(steps)}"]))
+    info["checkpoint"] = ck
+    return info
+
+
+def latest_video():
+    vids = list((LAB_DIR / "logs").rglob("*.mp4")) if (LAB_DIR / "logs").exists() else []
+    return max(vids, key=lambda p: p.stat().st_mtime) if vids else None
+
+
+def motion_trail(frames=6):
+    v = latest_video()
+    if v is None:
+        raise Refused("no recording yet")
+    out = Path(tempfile.gettempdir()) / f"simready_trail_{os.getpid()}.jpg"
+    r = subprocess.run([str(LAB_PYTHON), str(LAB / "motion_trail.py"), str(v), str(out), "--frames", str(int(frames))],
+                       capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        raise Refused(f"motion trail failed: {r.stderr.strip()[-300:]}")
+    info = json.loads(r.stdout.strip().splitlines()[-1])
+    first, late = info["moving_percent"][0] or 0, info["moving_percent_late"]
+    ratio = round(late / first, 2) if first else 0
+    m = re.search(r"model_(\d+)", v.name)
+    return {"video": str(v), "run": v.parents[2].name, "checkpoint_iteration": int(m.group(1)) if m else None,
+            "measured_motion": {"verdict": "KEPT MOVING" if ratio >= 0.6 else "STOPPED" if ratio < 0.4 else "SLOWED DOWN",
+                                "kept_moving_ratio": ratio},
+            "image_jpeg_base64": base64.b64encode(out.read_bytes()).decode()}
+
+
+# --------------------------------------------------------------------------- HTTP
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, data):
+        body = json.dumps(data, indent=1).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _guard(self):
+        if busy():
+            what = f"algorithm trials for {TRIALS.get('env')}" if TRIALS.get("status") == "running" else f"{job['kind']} of {job['label']}"
+            raise Refused(f"the GPU is busy with {what}; wait for it or stop it first")
+
+    def do_GET(self):
+        path, _, qs = self.path.partition("?")
+        q = {k: unquote_plus(v) for k, v in (p.split("=", 1) for p in qs.split("&") if "=" in p)}
+        try:
+            if path == "/status":
+                out = {"running": busy(), "kind": job["kind"] if job_running() else None,
+                       "env": job["label"] if job_running() else None}
+                if job_running():
+                    out["elapsed_seconds"] = round(time.time() - job["start_time"])
+                if TRIALS.get("status") == "running":
+                    out.update(kind="algorithm trials", env=TRIALS["env"], testing_now=TRIALS.get("current"),
+                               trials_done=len(TRIALS["results"]), trials_total=len(PRESETS))
+                self._send(200, out)
+            elif path == "/assets/search":
+                self._send(200, {"service": SERVICE, "results": search(q.get("q", ""), q.get("limit", 5))})
+            elif path == "/assets":
+                self._send(200, {"imported": [{k: r.get(k) for k in ("name", "trainable", "robot_type", "license",
+                                               "owner", "megabytes", "mass", "joints")} for r in robots()]})
+            elif path == "/envs":
+                self._send(200, {"environments": [dict(e, algorithm="PPO (RSL-RL)", configuration=default_preset(e),
+                                                       isaac_lab=LAB_PYTHON.exists()) for e in
+                                                  [{k: v for k, v in e.items() if k != "trials"} for e in envs()]]})
+            elif path == "/presets":
+                self._send(200, {"algorithm": "PPO (RSL-RL)", "configurations": {k: v["what"] for k, v in PRESETS.items()}})
+            elif path == "/algorithm":
+                self._send(200, algorithm_report(q.get("env")))
+            elif path == "/training":
+                self._send(200, training(q.get("log")))
+            elif path == "/runs":
+                self._send(200, {"runs": [p.name for p in list_runs()[:20]]})
+            elif path == "/checkpoints":
+                self._send(200, {"env": q.get("env"), "runs": checkpoints(q.get("env"))[:10]})
+            elif path == "/trail":
+                self._send(200, motion_trail(q.get("frames", 6)))
+            else:
+                self._send(404, {"error": f"unknown GET {path}"})
+        except Refused as e:
+            self._send(409, {"error": str(e)})
+        except Exception as e:       # offline, timeouts, bad input: always answer
+            self._send(502, {"error": f"{type(e).__name__}: {e}"})
+
+    def do_POST(self):
+        try:
+            n = int(self.headers.get("Content-Length", 0))
+            b = json.loads(self.rfile.read(n)) if n else {}
+            p = self.path
+            if p == "/stop":
+                return self._send(200, stop_job())
+            if p == "/assets/import":
+                return self._send(200, import_asset(b["url"], b.get("max_mb", 600)))
+            if p == "/setup":
+                return self._send(200, setup(b["robot"], b.get("terrain", "flat"), b.get("max_speed", 1.0), b.get("pushes", True)))
+            if p == "/envs/create":
+                return self._send(200, create_env(b["robot"], b.get("terrain", "flat"), b.get("max_speed", 1.0), b.get("pushes", True)))
+            self._guard()
+            if p == "/train":
+                return self._send(200, train(b["env"], b.get("iterations", 600), b.get("num_envs", 4096),
+                                             b.get("preset"), b.get("checkpoint")))
+            if p == "/algorithm/pick":
+                return self._send(200, pick_algorithm(b["env"], b.get("trial_iterations", 80), b.get("num_envs", 4096)))
+            if p == "/record":
+                return self._send(200, record(b["env"], b.get("checkpoint"), b.get("steps", 300)))
+            self._send(404, {"error": f"unknown POST {p}"})
+        except Refused as e:
+            self._send(409, {"error": str(e)})
+        except KeyError as e:
+            self._send(400, {"error": f"missing field {e}"})
+        except Exception as e:
+            self._send(502, {"error": f"{type(e).__name__}: {e}"})
+
+
+def main():
+    srv = HTTPServer((HOST, PORT), Handler)
+    print(f"SimReady agent server on {HOST}:{PORT}")
+    print(f"  Isaac Lab: {LAB_DIR}  python: {LAB_PYTHON}  ({'found' if LAB_PYTHON.exists() else 'NOT FOUND'})")
+    print(f"  assets: {ASSETS_DIR}  ({len(robots())} robots, {len(envs())} environments)")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        stop_job()
+        srv.server_close()
+
+
+if __name__ == "__main__":
+    main()
