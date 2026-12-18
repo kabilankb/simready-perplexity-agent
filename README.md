@@ -2,9 +2,9 @@
 
 [![Self-test](https://github.com/kabilankb/simready-perplexity-agent/actions/workflows/selftest.yml/badge.svg)](https://github.com/kabilankb/simready-perplexity-agent/actions/workflows/selftest.yml)
 
-**One prompt builds a robot training environment.** Tell Perplexity Portable Computer which robot you want and where it should walk. The agent finds the robot on NVIDIA SimReady Central, imports it, builds the environment you described, picks a training configuration by measuring the options, and trains it, on the local PPLX 27B model and the single GPU of a Dell laptop.
+**One prompt builds a robot training environment.** Tell Perplexity Portable Computer which robot you want and where it should walk. The agent finds the robot on NVIDIA SimReady Central, imports it, builds the environment you described, picks a training configuration by measuring the options, and trains it, on a local model and one Dell machine: PPLX 27B on a Pro Max 16 Plus laptop, or NVIDIA Nemotron 3.5 Bolt 74B on a Pro Max with GB10.
 
-**[Project page](https://kabilankb.github.io/simready-perplexity-agent/)** · [Setup](#setup) · [Results](#results-on-the-laptop) · [How it works](#how-it-works) · [Limits](#limits)
+**[Project page](https://kabilankb.github.io/simready-perplexity-agent/)** · [On the GB10](#on-the-dell-pro-max-with-gb10-with-nemotron-35-bolt-74b) · [Setup](#setup) · [Results](#results-on-the-laptop) · [How it works](#how-it-works) · [Limits](#limits)
 
 ![DEEP Robotics Lite3 walking, shown as a motion trail](docs/media/lite3-trail.jpg)
 
@@ -126,7 +126,42 @@ Nothing here is specific to one robot. The two robots tested store their bodies 
 
 **What goes online:** `setup_env`, `search_assets` and `import_asset` contact NVIDIA's SimReady Central search service and download from Hugging Face. They send your search words and nothing else. Training, trials, evaluation and watching are local, and no cloud model is called at any point.
 
-## The machine
+## On the Dell Pro Max with GB10, with Nemotron 3.5 Bolt 74B
+
+The same project runs unchanged on the GB10 desktop. There Perplexity Portable Computer serves **NVIDIA Nemotron 3.5 Bolt 74B** as the local model, and the simulator trains beside it in the same 128 GB of unified memory.
+
+![SO-101 arm on a stainless table with a screwdriver, rendered on the GB10](docs/media/scene-gb10.jpg)
+
+Measured on the GB10 with the model loaded:
+
+| What | Result |
+|---|---|
+| Environment from one `setup_env` call | 13 s, including a 37 MB download |
+| Train the Lite3: 300 iterations, 4,096 robots | 3 min 14 s, 190,000 simulation steps per second |
+| Outcome | Reward 36.05; 97.7% of episodes ran to the end |
+| Arm scene built from nothing (three downloads) | 22 s |
+| Arm scene test | PASS in 26 s, all four checks |
+| Memory in use before training, model loaded | 94 GB of 121 GB usable |
+
+| Component | Specification |
+|---|---|
+| System | Dell Pro Max with GB10 (FCM1253) |
+| Chip | NVIDIA GB10: Blackwell GPU with a 20-core Arm CPU (10 Cortex-X925 + 10 Cortex-A725) |
+| Memory / storage | 128 GB unified memory shared by CPU and GPU; 4 TB NVMe SSD |
+| Operating system | Ubuntu 24.04.5 LTS (arm64), NVIDIA driver 580.196 |
+| Harness | Perplexity Portable Computer 26.12.1, Local mode, cloud models blocked |
+| Local model | NVIDIA Nemotron 3.5 Bolt 74B (23 GB on disk), served by vLLM in a container Perplexity manages, on 127.0.0.1, with speculative decoding and 65% of GPU memory reserved |
+| Simulation and training | Isaac Lab 3.0 (arm64, installed with uv in 7 minutes), Newton physics, PyTorch 2.11, RSL-RL |
+
+Setup on the GB10 is the same as below, with two differences: the MCP command is `/usr/bin/node`, and the server is best left running in tmux:
+
+```bash
+tmux new-session -d -s simready "bash ~/simready-perplexity-agent/server/start.sh > ~/simready-server.log 2>&1"
+```
+
+The GB10 numbers come from calling the same MCP tools directly while Nemotron was loaded and serving. The `simready` server is connected in Perplexity on the GB10, but a chat-driven run with Nemotron choosing the tools has not been recorded yet.
+
+## The laptop
 
 | Component | Specification |
 |---|---|
@@ -139,7 +174,7 @@ Nothing here is specific to one robot. The two robots tested store their bodies 
 
 ## Setup
 
-You need an NVIDIA RTX GPU with 24 GB or more, Ubuntu, Node.js 18+ and Python 3.
+You need an NVIDIA RTX GPU with 24 GB or more, or a Dell Pro Max with GB10; Ubuntu, Node.js 18+ and Python 3.
 
 **1. Install Perplexity Portable Computer** and download PPLX 27B under Settings → Local Inference.
 

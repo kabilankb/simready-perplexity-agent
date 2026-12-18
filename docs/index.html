@@ -57,8 +57,8 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <header class="hero"><div class="wrap">
 <p class="eyebrow">SimReady Perplexity Agent · Build with Perplexity</p>
 <h1>One prompt builds a robot training environment.</h1>
-<p class="lede">Tell Perplexity Portable Computer which robot you want and where it should walk. The agent finds it on NVIDIA SimReady Central, imports it, builds the environment you described, picks a training configuration by measuring the options, and trains it. The PPLX 27B model and the training share the single GPU of a Dell Pro Max 16 Plus.</p>
-<div class="btns"><a class="p" href="https://github.com/kabilankb/simready-perplexity-agent">View the code</a><a class="s" href="#prompt">The prompt</a><a class="s" href="#scene">Build a scene</a><a class="s" href="#results">Results</a><a class="s" href="#setup">Set it up</a></div>
+<p class="lede">Tell Perplexity Portable Computer which robot you want and where it should walk. The agent finds it on NVIDIA SimReady Central, imports it, builds the environment you described, picks a training configuration by measuring the options, and trains it. It runs on two Dell systems: a Pro Max 16 Plus laptop with PPLX 27B, and a Pro Max with GB10 with NVIDIA Nemotron 3.5 Bolt 74B. On each, the local model and the training share one machine.</p>
+<div class="btns"><a class="p" href="https://github.com/kabilankb/simready-perplexity-agent">View the code</a><a class="s" href="#prompt">The prompt</a><a class="s" href="#scene">Build a scene</a><a class="s" href="#gb10">On the GB10</a><a class="s" href="#results">Results</a><a class="s" href="#setup">Set it up</a></div>
 <div class="stats">
 <div class="stat"><b>1 sentence</b><span>from a robot's name to a trained walking policy</span></div>
 <div class="stat"><b>28 s</b><span>to find, download and set up a 75 MB robot it had never seen</span></div>
@@ -181,8 +181,47 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <p style="margin-top:18px"><b>What goes online:</b> <code>setup_env</code>, <code>search_assets</code> and <code>import_asset</code> contact NVIDIA's SimReady Central search service and download from Hugging Face. They send your search words and nothing else. Training, trials, evaluation and watching are local, and no cloud model is called at any point.</p>
 </div></section>
 
+<section id="gb10"><div class="wrap">
+<h2>On the Dell Pro Max with GB10, with Nemotron 3.5 Bolt 74B</h2>
+<p class="sub">The same project runs unchanged on the GB10 desktop. There Perplexity Portable Computer serves NVIDIA's Nemotron 3.5 Bolt 74B as the local model, and the simulator trains beside it in the same 128 GB of unified memory.</p>
+<div class="grid2">
+<figure><img src="media/scene-gb10.jpg" alt="SO-101 arm on a stainless table with a screwdriver, rendered on the GB10" style="width:100%;border-radius:12px;border:1px solid var(--line)"><figcaption>Built and tested on the GB10 from nothing: three assets downloaded, laid out and simulated. Verdict: <span class="good">PASS</span>.</figcaption></figure>
+<div class="card adv">
+<p class="tag">Measured on the GB10, model loaded</p>
+<h3>Training and scenes beside a 74B model</h3>
+<ul>
+<li><b>Train a walking policy in 3 min 14 s.</b> Lite3, 300 iterations, 4,096 robots, 190,000 simulation steps per second. Reward 36.05; 97.7% of episodes ran to the end.</li>
+<li><b>Environment from one call in 13 s.</b> Search, a 37 MB download, reading the robot from its USD, and the built environment.</li>
+<li><b>Scene built in 22 s and tested in 26 s.</b> SO-101 arm, stainless table and torx screwdriver, all four checks passed.</li>
+<li><b>Memory headroom.</b> With the model loaded, 94 GB of the 121 GB usable was in use; the simulator and 4,096 robots fit in what was left.</li>
+</ul>
+</div>
+</div>
+<h3>The GB10 system</h3>
+<table>
+<tr><th>Component</th><th>Specification</th></tr>
+<tr><td>System</td><td>Dell Pro Max with GB10 (FCM1253)</td></tr>
+<tr><td>Chip</td><td>NVIDIA GB10: Blackwell GPU with a 20-core Arm CPU (10 Cortex-X925 + 10 Cortex-A725)</td></tr>
+<tr><td>Memory / storage</td><td>128 GB unified memory shared by CPU and GPU; 4 TB NVMe SSD</td></tr>
+<tr><td>Operating system</td><td>Ubuntu 24.04.5 LTS (arm64), NVIDIA driver 580.196</td></tr>
+<tr><td>Harness</td><td>Perplexity Portable Computer 26.12.1, Local mode, cloud models blocked</td></tr>
+<tr><td>Local model</td><td><b>NVIDIA Nemotron 3.5 Bolt 74B</b> (23 GB on disk), served by vLLM in a container Perplexity manages, on 127.0.0.1, with speculative decoding and 65% of GPU memory reserved</td></tr>
+<tr><td>Simulation and training</td><td>Isaac Lab 3.0 (arm64, installed with uv in 7 minutes), Newton physics, PyTorch 2.11, RSL-RL</td></tr>
+</table>
+<h3>Two Dell systems, one project</h3>
+<table>
+<tr><th></th><th>Dell Pro Max 16 Plus (laptop)</th><th>Dell Pro Max with GB10</th></tr>
+<tr><td>Local model</td><td>PPLX 27B, llama.cpp</td><td>Nemotron 3.5 Bolt 74B, vLLM</td></tr>
+<tr><td>Memory for model and simulator</td><td>24 GB GPU memory</td><td>128 GB unified memory</td></tr>
+<tr><td>Lite3 training speed, 4,096 robots</td><td>149,000 to 214,000 steps per second</td><td>190,000 steps per second</td></tr>
+<tr><td>Arm scene test</td><td>PASS in 21 s</td><td>PASS in 26 s</td></tr>
+<tr><td>Code changes needed</td><td>none</td><td>none</td></tr>
+</table>
+<p style="color:var(--mute);font-size:15px;margin-top:10px">The GB10 numbers come from calling the same MCP tools directly while Nemotron was loaded and serving. The <code>simready</code> server is connected in Perplexity on the GB10, but a chat-driven run with Nemotron choosing the tools has not been recorded yet.</p>
+</div></section>
+
 <section><div class="wrap">
-<h2>The machine</h2>
+<h2>The laptop</h2>
 <table>
 <tr><th>Component</th><th>Specification</th></tr>
 <tr><td>System</td><td>Dell Pro Max 16 Plus (MB16250)</td></tr>
