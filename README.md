@@ -78,7 +78,7 @@ What the first chat runs exposed, and what changed:
 | Small scenes | A big arm on a box |
 |---|---|
 | ![SO-101 arm on the floor with a screwdriver within reach](docs/media/scene-arm-floor.jpg) | ![UR10e arm mounted on a cardboard box, holding its arm out level](docs/media/scene-ur10e.jpg) |
-| The camera stood 7 metres from a 27 cm arm and the screwdriver lay out of reach. The camera now frames what was placed, and objects go within reach | The arm was placed past the edge of the box, and drooped. Placement now uses each asset's real footprint, and each joint gets its own torque limit: joint error fell from 0.37 to 0.09 rad |
+| The camera stood too far back from a 27 cm arm and the screwdriver lay out of reach. The camera now frames what was placed, and objects go within reach | The arm was placed past the edge of the box, and drooped. Placement now uses each asset's real footprint, and each joint gets its own torque limit: joint error fell from 0.37 to 0.09 rad |
 
 - **Results were hard to find.** The picture and video are now also copied to `~/simready-results/` under the scene's name, and the agent gives both paths.
 - **A named model was swapped for another.** Asking for an SO-101 once imported a Fanuc arm. Model names are now matched against file names, and the tool refuses rather than substitute.
