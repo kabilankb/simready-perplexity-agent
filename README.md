@@ -16,7 +16,7 @@
 Set up the Lite3 on flat ground, pick the best algorithm and train it.
 ```
 
-That one sentence becomes six steps, each a single tool call:
+That one sentence builds a **training environment** and becomes six steps, each a single tool call:
 
 | Step | Tool | What it does |
 |---|---|---|
@@ -35,6 +35,37 @@ What you can say in the prompt:
 | "flat" / "rough", "stairs", "slopes", "outdoor" | flat ground, or rough terrain scaled to the robot's size |
 | "at 1.5 m/s" | the top commanded walking speed (0.2 to 3.0 m/s) |
 | "no pushes" | turns off the random shoves used to teach recovery |
+
+## Any robot, any assets: build, launch, test
+
+The same agent builds a scene from a robot and objects you name, launches it in Isaac Lab and tests it.
+
+```
+Put the SO-101 arm on a stainless table with a torx screwdriver, and test it.
+```
+
+![SO-101 arm on a stainless steel table with a torx screwdriver beside it](docs/media/scene-arm.jpg)
+
+*Three SimReady assets from two makers, laid out and simulated from one request. SO-101 from nvidia/isaacsim-assets (Apache-2.0); table and screwdriver from nvidia/simready-assets (CC-BY-4.0).*
+
+| Step | Tool | What it does |
+|---|---|---|
+| 1 | `build_scene` | Finds and imports each asset, then lays them out: furniture on the floor, small objects on top of it, the robot beside it or on it |
+| 2 | `test_scene` | Launches the scene, holds the robot in its default pose and checks the physics. Returns PASS or FAIL with a picture |
+| 3 | `view_scene` | Opens the live 3D web viewer |
+
+What the test checks, and what it found on that scene:
+
+| Check | Result |
+|---|---|
+| The scene loads in the simulator | Passed, loaded in 8.3 s |
+| Nothing blows up (all positions stay finite) | Passed, 300 steps |
+| The robot holds its default pose | Passed, largest joint error 0.037 rad |
+| The screwdriver stays where it was put | Passed, moved 1.7 cm while settling |
+
+The whole test took 21 seconds. Any robot can go in a scene: arms, grippers, humanoids and quadrupeds. A robot without feet is pinned by its base. The same request with the Lite3 quadruped standing beside the table also passed.
+
+The test earned its place on the first run: the table fell through the floor and took the screwdriver with it, because a "kinematic" flag did not hold under the Newton physics engine. Fixed furniture is now created as a fixed collider instead.
 
 ## The problem
 
@@ -79,7 +110,7 @@ The algorithm is PPO from RSL-RL in every case: it is what Isaac Lab ships for t
 
 ```
 You ──► Perplexity Portable Computer ──► simready MCP server ──► local server ──► Isaac Lab 3
-        (harness, Local mode)            (13 tools, stdio)       127.0.0.1:5571   Newton + RSL-RL
+        (harness, Local mode)            (17 tools, stdio)       127.0.0.1:5571   Newton + RSL-RL
               ▲                          + skill                      │
               ▼                                                       ▼ only for search and import
           PPLX 27B (same GPU)                              NVIDIA SimReady Central · Hugging Face
@@ -88,7 +119,7 @@ You ──► Perplexity Portable Computer ──► simready MCP server ──�
 - **`lab/simready_import.py`** downloads a package through SimReady Central's manifest and reads the robot from the USD with OpenUSD: bodies, joints, limits, drive limits, mass, feet and root body. It derives a standing pose from the joint limits: a knee is a joint whose range excludes zero, and the thigh is set to half the knee angle so the foot sits under the hip.
 - **`lab/simready_tasks.py`** turns each environment request into an Isaac Lab task. It starts from Isaac Lab's stock velocity-tracking environment and swaps in the robot, its body names, the terrain, the speed range and the pushes.
 - **`server/simready_server.py`** is a standard-library Python server: search, import, environment specs, the trials, one GPU job at a time, log parsing and checkpoints.
-- **`mcp/simready-mcp.mjs`** exposes 13 tools to Perplexity. Environment ids are offered as a fixed list.
+- **`mcp/simready-mcp.mjs`** exposes 17 tools to Perplexity. Environment ids are offered as a fixed list.
 - **`plugin/`** holds the skill that turns one request into the six steps.
 
 Nothing here is specific to one robot. The two robots tested store their bodies at different depths in the USD, and the same code handled both after it was taught to follow the asset's own structure.
@@ -160,9 +191,18 @@ Set up the Lite3 on flat ground, pick the best algorithm and train it.
 
 Then: `what did the trials show?`, `did it learn?`, `show me the robot`.
 
+For a scene:
+
+```
+Put the SO-101 arm on a stainless table with a torx screwdriver, and test it.
+```
+
 ## Limits
 
-- **Four-legged robots only.** A humanoid (DEEP Robotics DR02) and a gripper (Robotiq Hand-E) import correctly, and the tools say plainly that no environment can be built for them.
+- **Training is for four-legged robots only.** Any robot can go in a scene, but only quadrupeds get a training environment.
+- **A scene test checks that the scene loads and holds still.** It does not make the robot perform a task such as picking up the tool.
+- **Scenes tested:** an arm on a table with a tool, and a quadruped beside the same table. Humanoids and grippers are untested in scenes.
+- **Layout is automatic and simple:** one piece of furniture, small objects in a row on top of it.
 - **Two robots tested.** Lite3 trained to a walking policy. X30 builds and trains but was not trained to completion.
 - **Rough terrain builds and runs but no policy has been trained on it to completion.**
 - **Not yet run inside the Perplexity chat.** Every result here came from calling the same MCP tools directly, and the picture reading from calling the local model with the skill as its instructions.
@@ -174,12 +214,14 @@ Then: `what did the trials show?`, `did it learn?`, `show me the robot`.
 
 ```
 server/   simready_server.py, start.sh, selftest.sh
-mcp/      simready-mcp.mjs            the 13 tools
+mcp/      simready-mcp.mjs            the 17 tools
 plugin/   plugin.json + skills/simready-env-agent/SKILL.md
 lab/      simready_import.py          SimReady package → local files + robot description
           simready_tasks.py           environment request → Isaac Lab task
           launch.py                   runs the isaaclab CLI with those tasks registered
           motion_trail.py             recording → one picture the local model can read
+          scene_test.py               launches a scene and checks the physics
+          frame.py                    recording → one still picture
 docs/     the project page
 ```
 

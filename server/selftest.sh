@@ -22,7 +22,7 @@ OUT="$( (printf '%s\n' "$REQ"; sleep 2) | SIMREADY_PORT="$PORT" node "$ROOT/mcp/
 fail=0
 check() { if grep -q "$2" <<<"$OUT"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
 check "MCP handshake"                    '"serverInfo":{"name":"simready"'
-check "13 tools listed"                  '"name":"stop_job"'
+check "17 tools listed"                  '"name":"build_scene"'
 check "setup_env is offered"             '"name":"setup_env"'
 check "server status"                    'running'
 check "environment list (empty at first)" 'environments'

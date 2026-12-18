@@ -157,6 +157,117 @@ def _agent_cfg(env, robot):
     return AgentCfg
 
 
+def scenes():
+    reg = _registry()
+    assets = {r["name"]: r for r in reg.get("robots", [])}
+    out = []
+    for s in reg.get("scenes", []):
+        if s.get("robot") in assets and all(p["name"] in assets for p in s.get("props", [])):
+            out.append((s, assets))
+    return out
+
+
+def _scene_cfg(scene, assets):
+    """A scene to look at and test: one robot holding its default pose, plus props, on a floor."""
+    from isaaclab_newton.sim.schemas import NewtonArticulationCfg
+    from isaaclab_physx.sim.schemas import PhysxArticulationCfg
+
+    import isaaclab.sim as sim_utils
+    from isaaclab.actuators import ImplicitActuatorCfg
+    from isaaclab.assets import ArticulationCfg, AssetBaseCfg, RigidObjectCfg
+    from isaaclab.envs import ManagerBasedEnvCfg, mdp
+    from isaaclab.managers import ObservationGroupCfg as ObsGroup
+    from isaaclab.managers import ObservationTermCfg as ObsTerm
+    from isaaclab.scene import InteractiveSceneCfg
+    from isaaclab.sim import SimulationCfg
+    from isaaclab.utils import configclass
+
+    from isaaclab_tasks.core.velocity.velocity_env_cfg import RoughPhysicsCfg
+
+    robot = assets[scene["robot"]]
+    robot_cfg = ArticulationCfg(
+        prim_path="{ENV_REGEX_NS}/Robot",
+        spawn=sim_utils.UsdFileCfg(
+            usd_path=robot["usd_path"],
+            fix_root_link=bool(robot.get("fixed_base")),
+            articulation_props=[PhysxArticulationCfg(enabled_self_collisions=False),
+                                NewtonArticulationCfg(self_collision_enabled=False)],
+        ),
+        init_state=ArticulationCfg.InitialStateCfg(pos=tuple(scene["robot_pos"]),
+                                                   joint_pos=robot["default_joint_pos"], joint_vel={".*": 0.0}),
+        actuators={"all": ImplicitActuatorCfg(joint_names_expr=[".*"], stiffness=robot["stiffness"],
+                                              damping=robot["damping"], effort_limit_sim=robot.get("effort_limit"))},
+    )
+
+    fields = {
+        "plane": AssetBaseCfg(prim_path="/World/GroundPlane", init_state=AssetBaseCfg.InitialStateCfg(),
+                              spawn=sim_utils.GroundPlaneCfg(color=(1.0, 1.0, 1.0)), collision_group=-1),
+        "sky_light": AssetBaseCfg(prim_path="/World/skyLight", spawn=sim_utils.DomeLightCfg(intensity=1500.0)),
+        "robot": robot_cfg,
+    }
+    for i, p in enumerate(scene.get("props", [])):
+        a = assets[p["name"]]
+        collision = [sim_utils.UsdPhysicsCollisionCfg(),
+                     sim_utils.UsdPhysicsMeshCollisionCfg(mesh_approximation_name="convexHull")]
+        if p.get("static"):
+            # furniture: a fixed collider, not a body. SimReady props ship with a rigid body on an
+            # inner prim, so it is switched off; a kinematic flag alone did not hold under Newton.
+            fields[f"prop_{i}"] = AssetBaseCfg(
+                prim_path="{ENV_REGEX_NS}/Prop_" + str(i),
+                spawn=sim_utils.UsdFileCfg(usd_path=a["usd_path"], collision_props=collision,
+                                           rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=False)),
+                init_state=AssetBaseCfg.InitialStateCfg(pos=tuple(p["pos"])),
+            )
+        else:
+            fields[f"prop_{i}"] = RigidObjectCfg(
+                prim_path="{ENV_REGEX_NS}/Prop_" + str(i),
+                spawn=sim_utils.UsdFileCfg(usd_path=a["usd_path"], collision_props=collision,
+                                           rigid_props=sim_utils.UsdPhysicsRigidBodyCfg(rigid_body_enabled=True),
+                                           mass_props=sim_utils.MassCfg(mass=float(p.get("mass") or 0.2))),
+                init_state=RigidObjectCfg.InitialStateCfg(pos=tuple(p["pos"])),
+            )
+    SceneCfg = configclass(type("SceneCfg", (InteractiveSceneCfg,), dict(fields, __annotations__={k: type(v) for k, v in fields.items()})))
+
+    @configclass
+    class ActionsCfg:
+        joint_pos = mdp.JointPositionActionCfg(asset_name="robot", joint_names=[".*"], scale=0.5,
+                                               use_default_offset=True)
+
+    @configclass
+    class ObservationsCfg:
+        @configclass
+        class PolicyCfg(ObsGroup):
+            joint_pos = ObsTerm(func=mdp.joint_pos_rel)
+
+            def __post_init__(self):
+                self.enable_corruption = False
+                self.concatenate_terms = True
+
+        policy: PolicyCfg = PolicyCfg()
+
+    @configclass
+    class EnvCfg(ManagerBasedEnvCfg):
+        sim: SimulationCfg = SimulationCfg(dt=0.005, physics=RoughPhysicsCfg())
+        scene: SceneCfg = SceneCfg(num_envs=1, env_spacing=4.0)
+        observations: ObservationsCfg = ObservationsCfg()
+        actions: ActionsCfg = ActionsCfg()
+
+        def __post_init__(self):
+            self.decimation = 4
+            self.sim.render_interval = self.decimation
+            self.sim.physics.default = self.sim.physics.newton_mjwarp
+            # look at the middle of what was placed, from close enough to see a hand tool
+            pts = [scene["robot_pos"]] + [p["pos"] for p in scene.get("props", [])]
+            cx = sum(p[0] for p in pts) / len(pts)
+            cy = sum(p[1] for p in pts) / len(pts)
+            span = max(1.0, max(abs(p[0] - cx) for p in pts) * 2 + 1.0)
+            self.viewer.lookat = (cx, cy, 0.5)
+            self.viewer.eye = (cx + 0.2 * span, cy - 1.5 * span, 0.5 + 0.9 * span)
+
+    EnvCfg.__name__ = f"Scene_{_safe(scene['id'])}"
+    return EnvCfg
+
+
 _built = {}
 
 
@@ -167,6 +278,11 @@ def __getattr__(name):                       # PEP 562: build config classes on 
                 if name not in _built:
                     _built[name] = make(env, robot)
                 return _built[name]
+    for scene, assets in scenes():
+        if name == "Scene_" + _safe(scene["id"]):
+            if name not in _built:
+                _built[name] = _scene_cfg(scene, assets)
+            return _built[name]
     raise AttributeError(name)
 
 
@@ -180,3 +296,8 @@ for _env, _robot in envs():
                     "rsl_rl_cfg_entry_point": f"{__name__}:Agent_{_safe(_env['id'])}",
                     "default_agent": "rsl_rl"},
         )
+
+for _scene, _assets in scenes():
+    if _scene["id"] not in gym.registry:
+        gym.register(id=_scene["id"], entry_point="isaaclab.envs:ManagerBasedEnv", disable_env_checker=True,
+                     kwargs={"env_cfg_entry_point": f"{__name__}:Scene_{_safe(_scene['id'])}"})

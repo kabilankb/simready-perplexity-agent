@@ -14,6 +14,10 @@ train, and check the result. This server does the deterministic work for each st
     GET  /training[?log=]             metrics of the running or latest training run
     GET  /runs  /checkpoints?env=     past runs, trained checkpoints
     GET  /trail                       the newest recording as one motion-trail picture
+    GET  /scenes  /scene/report?scene=   scenes built so far; a scene's test result and picture
+    POST /scene/build {robot, props, robot_on_furniture}   any robot + props, laid out   (online if not imported)
+    POST /scene/test {scene, steps}   launch it, hold the robot's pose, check the physics
+    POST /scene/view {scene}          launch it with the live web viewer
     POST /assets/import {url}         download a package and read the robot    (online)
     POST /setup {robot, terrain, max_speed, pushes}   search + import + build, in one call
     POST /envs/create {robot, terrain, max_speed, pushes}
@@ -204,6 +208,153 @@ def setup(robot, terrain="flat", max_speed=1.0, pushes=True):
                          + ("" if env.get("preset") else " by default; pick_algorithm tests the alternatives"),
             "steps": steps, "other_results": alternatives[:5],
             "notes": ["gains are a mass-based starting point, not the maker's controller gains"]}
+
+
+# --------------------------------------------------------------------------- scenes
+def _norm(s):
+    return re.sub(r"[^a-z0-9]", "", str(s).lower())
+
+
+def find_or_import(words, is_robot):
+    """An imported asset matching the words, or the top SimReady Central result, imported."""
+    w = _norm(words)
+    tokens = [t for t in re.split(r"[^a-z0-9]+", str(words).lower()) if len(t) >= 2]
+    for r in robots():
+        n = _norm(r["name"])
+        # "stainless table" matches tablemetalstainlessa03: every word of the request is in the name
+        if n and (n in w or w in n or (tokens and all(t in n for t in tokens))):
+            return r, f"{r['name']} was already imported"
+    query = words if (not is_robot or re.search(r"robot|arm|quadruped|humanoid|gripper", str(words), re.I)) else f"{words} robot"
+    hits = search(query, 6)
+    if not hits:
+        raise Refused(f"nothing found on SimReady Central for '{words}'")
+    pick = next((h for h in hits if h["name"] and (_norm(h["name"]) in w or w in _norm(h["name"]))), hits[0])
+    imp = import_asset(pick["url"])
+    if imp.get("error"):
+        raise Refused(imp["error"])
+    rec = next(r for r in robots() if r["name"] == imp["imported"])
+    return rec, f"imported {imp['imported']} ({imp['megabytes']} MB, licence {imp['license']}) from {imp['from']}"
+
+
+def build_scene(robot, props=None, robot_on_furniture=False):
+    """Any robot plus any props, laid out so they do not overlap:
+    furniture (anything over half a metre) stands on the floor, small things go on top of it,
+    and the robot stands beside it, or on it when asked."""
+    steps = []
+    rob, how = find_or_import(robot, True)
+    steps.append(how)
+    if rob.get("kind") != "robot":
+        raise Refused(f"{rob['name']} has no joints, so it cannot be the robot of a scene; use it as a prop")
+    items = []
+    for words in (props or []):
+        a, how = find_or_import(words, False)
+        steps.append(how)
+        items.append(a)
+    furniture = next((a for a in items if max(a.get("size_m") or [0]) > 0.5), None)
+    top = (furniture["below_origin"] + furniture["above_origin"]) if furniture else 0.0
+    on_top = bool(robot_on_furniture and furniture)
+    fx = 0.0 if on_top else 1.2                      # the furniture sits in front of a robot on the floor
+    if on_top:
+        robot_pos = [fx - 0.45, 0.0, round(top + rob.get("below_origin", 0.0) + 0.005, 4)]
+    else:
+        z = (rob["standing_height"] + 0.03) if rob.get("trainable") else rob.get("below_origin", 0.0) + 0.01
+        robot_pos = [0.0, 0.0, round(z, 4)]
+    placed, k = [], 0
+    for a in items:
+        if a is furniture:
+            placed.append({"name": a["name"], "pos": [fx, 0.0, round(a["below_origin"], 4)], "static": True})
+            continue
+        if furniture:                                # small things in a row on the furniture
+            x = (fx - 0.15 + 0.25 * k) if on_top else (fx - 0.3 + 0.25 * k)
+            pos = [round(x, 3), 0.0, round(top + a.get("below_origin", 0.0) + 0.02, 4)]
+        else:                                        # or on the floor in front of the robot
+            pos = [round(0.6 + 0.25 * k, 3), 0.0, round(a.get("below_origin", 0.0) + 0.02, 4)]
+        k += 1
+        static = max(a.get("size_m") or [0]) > 0.5
+        placed.append({"name": a["name"], "pos": pos, "static": static, "mass": a.get("mass") or 0.2})
+    with _reg_lock:
+        reg = registry()
+        same = next((s for s in reg.get("scenes", []) if s["robot"] == rob["name"]
+                     and [p["name"] for p in s["props"]] == [p["name"] for p in placed]
+                     and s.get("robot_on_furniture") == on_top), None)
+        sid = same["id"] if same else f"SimReady-Scene-{rob['name']}-{len(reg.get('scenes', [])) + 1}"
+        scene = {"id": sid, "robot": rob["name"], "robot_pos": robot_pos, "props": placed, "robot_on_furniture": on_top}
+        reg["scenes"] = [s for s in reg.get("scenes", []) if s["id"] != sid] + [scene]
+        save_registry(reg)
+    steps.append(f"built scene {sid}")
+    return {"scene": sid, "robot": {"name": rob["name"], "at": robot_pos, "joints": rob.get("joints"),
+                                    "base": "pinned in place" if rob.get("fixed_base") else "free to move",
+                                    "license": rob.get("license")},
+            "props": [{"name": p["name"], "at": p["pos"], "kind": "fixed furniture" if p["static"] else "loose object",
+                       "license": next((a.get("license") for a in items if a["name"] == p["name"]), None)} for p in placed],
+            "steps": steps, "next": "test_scene runs the physics check; view_scene opens the live viewer"}
+
+
+def scene_by_id(sid):
+    return next((s for s in registry().get("scenes", []) if s["id"] == sid), None)
+
+
+def scene_report_path(sid):
+    return LOG_DIR / f"scene_{re.sub(r'[^A-Za-z0-9]', '_', sid)}.json"
+
+
+def test_scene(sid, steps=300):
+    if scene_by_id(sid) is None:
+        raise Refused(f"unknown scene {sid}; built so far: {[s['id'] for s in registry().get('scenes', [])]}")
+    if not LAB_PYTHON.exists():
+        raise Refused(f"Isaac Lab python not found at {LAB_PYTHON}")
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    out = scene_report_path(sid)
+    out.unlink(missing_ok=True)
+    return start_job("scene-test", sid, [str(LAB_PYTHON), str(LAB / "scene_test.py"), "--task", sid, "--steps",
+                                         str(int(steps)), "--out", str(out), "--video", f"--video_length={int(steps)}"])
+
+
+def view_scene(sid):
+    if scene_by_id(sid) is None:
+        raise Refused(f"unknown scene {sid}")
+    info = start_job("scene-view", sid, [str(LAB_PYTHON), str(LAB / "scene_test.py"), "--task", sid, "--steps", "1000000",
+                                         "--out", str(LOG_DIR / "scene_view.json"), "--viz", "viser"])
+    info["viewer_url"] = f"http://localhost:{os.environ.get('SIMREADY_VISER_PORT', '8013')}"
+    info["note"] = "runs until stop_job"
+    return info
+
+
+def scene_report(sid):
+    """The test's numbers turned into checks, with a still picture of the settled scene."""
+    p = scene_report_path(sid)
+    if not p.exists():
+        raise Refused(f"{sid} has not been tested yet")
+    r = json.loads(p.read_text())
+    scene = scene_by_id(sid) or {}
+    names = {f"prop_{i}": pr["name"] for i, pr in enumerate(scene.get("props", []))}
+    checks = [{"check": "the scene loads in the simulator", "passed": bool(r.get("loaded")),
+               "detail": r.get("error") or f"loaded in {r.get('load_seconds')} s"}]
+    if r.get("loaded"):
+        rb = r.get("robot", {})
+        checks.append({"check": "nothing blew up (all positions stay finite)", "passed": bool(r.get("finite")),
+                       "detail": f"{r.get('steps')} steps simulated"})
+        drop = (rb.get("start_height_m") or 0) - (rb.get("lowest_height_m") or 0)
+        held = (rb.get("worst_joint_error_rad") or 9) < 0.5 and drop < 0.5 * max(rb.get("start_height_m") or 0, 0.2)
+        checks.append({"check": "the robot holds its default pose", "passed": bool(held),
+                       "detail": f"largest joint error {rb.get('worst_joint_error_rad')} rad; base went from "
+                                 f"{rb.get('start_height_m')} m to {rb.get('end_height_m')} m"})
+        for k, v in (r.get("props") or {}).items():
+            ok = v.get("moved_m") is not None and v["moved_m"] < 0.1
+            checks.append({"check": f"{names.get(k, k)} stays where it was put", "passed": bool(ok),
+                           "detail": f"moved {v.get('moved_m')} m while settling"})
+    out = {"scene": sid, "verdict": "PASS" if all(c["passed"] for c in checks) else "FAIL", "checks": checks,
+           "robot_joints": len(r.get("robot_joints") or []), "seconds": r.get("seconds")}
+    vids = sorted((LAB_DIR / "logs" / "simready_scene" / sid).rglob("*.mp4"), key=lambda v: v.stat().st_mtime) \
+        if (LAB_DIR / "logs" / "simready_scene" / sid).exists() else []
+    if vids and r.get("loaded"):
+        jpg = Path(tempfile.gettempdir()) / f"simready_scene_{os.getpid()}.jpg"
+        fr = subprocess.run([str(LAB_PYTHON), str(LAB / "frame.py"), str(vids[-1]), str(jpg)],
+                            capture_output=True, text=True, timeout=120)
+        if fr.returncode == 0:
+            out["video"] = str(vids[-1])
+            out["image_jpeg_base64"] = base64.b64encode(jpg.read_bytes()).decode()
+    return out
 
 
 # --------------------------------------------------------------------------- jobs
@@ -504,6 +655,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"runs": [p.name for p in list_runs()[:20]]})
             elif path == "/checkpoints":
                 self._send(200, {"env": q.get("env"), "runs": checkpoints(q.get("env"))[:10]})
+            elif path == "/scenes":
+                self._send(200, {"scenes": [{"scene": s["id"], "robot": s["robot"],
+                                             "props": [p["name"] for p in s["props"]]} for s in registry().get("scenes", [])]})
+            elif path == "/scene/report":
+                self._send(200, scene_report(q.get("scene")))
             elif path == "/trail":
                 self._send(200, motion_trail(q.get("frames", 6)))
             else:
@@ -526,7 +682,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, setup(b["robot"], b.get("terrain", "flat"), b.get("max_speed", 1.0), b.get("pushes", True)))
             if p == "/envs/create":
                 return self._send(200, create_env(b["robot"], b.get("terrain", "flat"), b.get("max_speed", 1.0), b.get("pushes", True)))
+            if p == "/scene/build":
+                return self._send(200, build_scene(b["robot"], b.get("props") or [], b.get("robot_on_furniture", False)))
             self._guard()
+            if p == "/scene/test":
+                return self._send(200, test_scene(b["scene"], b.get("steps", 300)))
+            if p == "/scene/view":
+                return self._send(200, view_scene(b["scene"]))
             if p == "/train":
                 return self._send(200, train(b["env"], b.get("iterations", 600), b.get("num_envs", 4096),
                                              b.get("preset"), b.get("checkpoint")))

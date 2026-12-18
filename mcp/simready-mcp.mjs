@@ -67,6 +67,16 @@ async function buildTools(){
       inputSchema:{ type:"object", properties:{ log:{ type:"string", description:"log name; omit for the latest run" } } } },
     { name:"watch_policy", description:"LOOK at the trained robot: records it and returns a motion-trail PICTURE (a robot that walked appears as a row of copies, one that stood still appears once) with a measured motion verdict. About a minute; needs a free GPU.",
       inputSchema:{ type:"object", properties:{ env, checkpoint:{ type:"string", description:"'best' (default) or a path" } }, required:["env"] } },
+    { name:"build_scene", description:"Build a simulation scene from ANY robot and ANY props: finds each one (already imported, or on NVIDIA SimReady Central, ONLINE), imports it, and lays them out: furniture on the floor, small objects on top of it, the robot beside it or on it. Works for arms, humanoids, quadrupeds and grippers. Returns the scene id and where everything was placed.",
+      inputSchema:{ type:"object", properties:{
+        robot:{ type:"string", description:"the robot's name or search words, e.g. 'SO-101', 'Lite3', 'Fanuc arm'" },
+        props:{ type:"array", items:{ type:"string" }, description:"objects to add, by name or search words, e.g. ['stainless table', 'torx screwdriver']" },
+        robot_on_furniture:{ type:"boolean", description:"true = put the robot ON the table (for arms). Default false: on the floor beside it." } }, required:["robot"] } },
+    { name:"test_scene", description:"Launch a built scene in the simulator and test it: holds the robot in its default pose and checks that the scene loads, nothing blows up, the robot holds its pose and every object stays where it was put. Returns PASS or FAIL with each check, and a PICTURE of the settled scene. About half a minute; needs a free GPU.",
+      inputSchema:{ type:"object", properties:{ scene:{ type:"string", description:"scene id from build_scene or list_scenes" }, steps:{ type:"integer", description:"simulation steps (default 300)" } }, required:["scene"] } },
+    { name:"view_scene", description:"Launch a built scene with the live 3D web viewer. Returns the viewer link. Runs until stop_job.",
+      inputSchema:{ type:"object", properties:{ scene:{ type:"string" } }, required:["scene"] } },
+    { name:"list_scenes", description:"Scenes built so far: the robot and props in each.", inputSchema:none },
     { name:"job_status", description:"Is the GPU busy, and with what.", inputSchema:none },
     { name:"stop_job", description:"Stop the running training, trials or recording and free the GPU.", inputSchema:none },
   ];
@@ -86,6 +96,35 @@ async function watch(a){
   return { __content: [ { type:"text", text: JSON.stringify(t, null, 1) }, { type:"image", data: img, mimeType:"image/jpeg" } ] };
 }
 
+// Start the scene test, wait for it, then return the checks with the picture.
+async function testScene(a){
+  const s = await api("POST","/scene/test", keep({ scene:a.scene, steps:a.steps }));
+  if (s.error) return s;
+  const until = Date.now() + 300000;
+  let st;
+  do { await new Promise(r=>setTimeout(r, 2500)); st = await api("GET","/status"); } while (st.running && Date.now() < until);
+  if (st.running) return { error:"the scene test did not finish within 5 minutes" };
+  const r = await api("GET","/scene/report?scene="+encodeURIComponent(a.scene), null, 130000);
+  if (r.error) return r;
+  const img = r.image_jpeg_base64; delete r.image_jpeg_base64;
+  if (!img) return r;
+  return { __content: [ { type:"text", text: JSON.stringify(r, null, 1) }, { type:"image", data: img, mimeType:"image/jpeg" } ] };
+}
+
+// Start the viewer and wait until its page answers, so the link works when it is handed over.
+async function viewScene(a){
+  const s = await api("POST","/scene/view", keep({ scene:a.scene }));
+  if (s.error || !s.viewer_url) return s;
+  const until = Date.now() + 90000;
+  while (Date.now() < until){
+    const ok = await new Promise((resolve)=>{ const rq = http.get(s.viewer_url.replace("localhost","127.0.0.1"), (res)=>{ res.resume(); resolve(res.statusCode === 200); }); rq.setTimeout(1500, ()=>rq.destroy(new Error("timeout"))); rq.on("error", ()=>resolve(false)); });
+    if (ok){ s.viewer_ready = true; return s; }
+    await new Promise(r=>setTimeout(r, 1500));
+  }
+  s.viewer_ready = false;
+  return s;
+}
+
 async function call(name, a){
   a = a || {};
   if (name==="setup_env") return api("POST","/setup", keep({ robot:a.robot, terrain:a.terrain, max_speed:a.max_speed, pushes:a.pushes }), 1500000);
@@ -99,6 +138,10 @@ async function call(name, a){
   if (name==="training_status"){ const t = await api("GET","/training"); delete t.reward_curve; return t; }
   if (name==="evaluate_run") return api("GET","/training"+(a.log ? "?log="+encodeURIComponent(a.log) : ""));
   if (name==="watch_policy") return watch(a);
+  if (name==="build_scene") return api("POST","/scene/build", keep({ robot:a.robot, props:a.props, robot_on_furniture:a.robot_on_furniture }), 1500000);
+  if (name==="test_scene") return testScene(a);
+  if (name==="view_scene") return viewScene(a);
+  if (name==="list_scenes") return api("GET","/scenes");
   if (name==="job_status") return api("GET","/status");
   if (name==="stop_job") return api("POST","/stop",{});
   return { error:"unknown tool "+name };
@@ -113,7 +156,7 @@ process.stdin.on("data", async d => {
     if(!line) continue;
     let m; try{ m = JSON.parse(line); }catch{ continue; }
     const { id, method, params } = m;
-    if(method==="initialize") send({jsonrpc:"2.0",id,result:{protocolVersion:"2024-11-05",capabilities:{tools:{}},serverInfo:{name:"simready",version:"1.0.0"}}});
+    if(method==="initialize") send({jsonrpc:"2.0",id,result:{protocolVersion:"2024-11-05",capabilities:{tools:{}},serverInfo:{name:"simready",version:"1.1.0"}}});
     else if(method==="tools/list") send({jsonrpc:"2.0",id,result:{tools: await buildTools()}});
     else if(method==="tools/call"){
       const r = await call(params&&params.name, params&&params.arguments);

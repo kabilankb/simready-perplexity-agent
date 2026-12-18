@@ -58,7 +58,7 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <p class="eyebrow">SimReady Perplexity Agent · Build with Perplexity</p>
 <h1>One prompt builds a robot training environment.</h1>
 <p class="lede">Tell Perplexity Portable Computer which robot you want and where it should walk. The agent finds it on NVIDIA SimReady Central, imports it, builds the environment you described, picks a training configuration by measuring the options, and trains it. The PPLX 27B model and the training share the single GPU of a Dell Pro Max 16 Plus.</p>
-<div class="btns"><a class="p" href="https://github.com/kabilankb/simready-perplexity-agent">View the code</a><a class="s" href="#prompt">The prompt</a><a class="s" href="#results">Results</a><a class="s" href="#setup">Set it up</a></div>
+<div class="btns"><a class="p" href="https://github.com/kabilankb/simready-perplexity-agent">View the code</a><a class="s" href="#prompt">The prompt</a><a class="s" href="#scene">Build a scene</a><a class="s" href="#results">Results</a><a class="s" href="#setup">Set it up</a></div>
 <div class="stats">
 <div class="stat"><b>1 sentence</b><span>from a robot's name to a trained walking policy</span></div>
 <div class="stat"><b>28 s</b><span>to find, download and set up a 75 MB robot it had never seen</span></div>
@@ -69,7 +69,7 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 
 <section id="prompt"><div class="wrap">
 <h2>The prompt</h2>
-<p class="sub">One sentence becomes six steps. Each step is a single tool call, and ordinary code does the work.</p>
+<p class="sub">One sentence builds a training environment and becomes six steps. Each step is a single tool call, and ordinary code does the work.</p>
 <div class="chat" style="margin-bottom:22px"><div class="u" style="font-size:19px">Set up the Lite3 on flat ground, pick the best algorithm and train it.</div></div>
 <table>
 <tr><th>Step</th><th>Tool</th><th>What it does</th></tr>
@@ -87,6 +87,29 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <div class="card"><h3>How fast</h3><p>"At 1.5 m/s" sets the top commanded walking speed, from 0.2 to 3.0 m/s.</p></div>
 <div class="card"><h3>How hard</h3><p>"No pushes" turns off the random shoves used to teach the robot to recover.</p></div>
 </div>
+</div></section>
+
+<section id="scene"><div class="wrap">
+<h2>Any robot, any assets: build, launch, test</h2>
+<p class="sub">Name a robot and the objects around it. The agent finds each one on SimReady Central, lays them out, launches the scene in Isaac Lab and tests it.</p>
+<div class="chat" style="margin-bottom:22px"><div class="u" style="font-size:19px">Put the SO-101 arm on a stainless table with a torx screwdriver, and test it.</div></div>
+<div class="grid2">
+<figure><img src="media/scene-arm.jpg" alt="SO-101 arm on a stainless steel table with a torx screwdriver beside it" style="width:100%;border-radius:12px;border:1px solid var(--line)"><figcaption>Three SimReady assets from two makers, laid out and simulated from one request. Verdict: <span class="good">PASS</span> in 21 seconds. SO-101 from nvidia/isaacsim-assets (Apache-2.0); table and screwdriver from nvidia/simready-assets (CC-BY-4.0).</figcaption></figure>
+<figure><img src="media/scene-lite3.jpg" alt="Lite3 quadruped standing beside the same table with the screwdriver on it" style="width:100%;border-radius:12px;border:1px solid var(--line)"><figcaption>The same request with the Lite3 quadruped. A robot with feet stands free beside the table; a robot without feet is pinned by its base.</figcaption></figure>
+</div>
+<table style="margin-top:20px">
+<tr><th>What the test checks</th><th>Result on the arm scene</th></tr>
+<tr><td>The scene loads in the simulator</td><td><span class="good">Passed</span>, loaded in 8.3 s</td></tr>
+<tr><td>Nothing blows up (all positions stay finite)</td><td><span class="good">Passed</span>, 300 steps</td></tr>
+<tr><td>The robot holds its default pose</td><td><span class="good">Passed</span>, largest joint error 0.037 rad</td></tr>
+<tr><td>The screwdriver stays where it was put</td><td><span class="good">Passed</span>, moved 1.7 cm while settling</td></tr>
+</table>
+<div class="grid3" style="margin-top:20px">
+<div class="card"><h3>build_scene</h3><p>Finds and imports each asset, then lays them out: furniture on the floor, small objects on top of it, the robot beside it or on it.</p></div>
+<div class="card"><h3>test_scene</h3><p>Launches the scene, holds the robot in its default pose, checks the physics and returns PASS or FAIL with a picture.</p></div>
+<div class="card"><h3>view_scene</h3><p>Opens the live 3D web viewer, ready in about 12 seconds, so you can look around the scene yourself.</p></div>
+</div>
+<p style="color:var(--mute);font-size:15px;margin-top:14px">The test earned its place on the first run: the table fell through the floor and took the screwdriver with it, because a "kinematic" flag did not hold under the Newton physics engine. Fixed furniture is now created as a fixed collider instead.</p>
 </div></section>
 
 <section><div class="wrap">
@@ -142,7 +165,7 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <rect x="14" y="110" width="104" height="64" rx="10" class="box"/><text x="66" y="138" text-anchor="middle" class="bt">You</text><text x="66" y="157" text-anchor="middle" class="bs">one sentence</text>
 <rect x="170" y="60" width="180" height="74" rx="10" class="boxm"/><text x="260" y="90" text-anchor="middle" class="bt">Perplexity Portable</text><text x="260" y="109" text-anchor="middle" class="bt">Computer</text><text x="260" y="126" text-anchor="middle" class="bs">harness · Local mode</text>
 <rect x="170" y="176" width="180" height="74" rx="10" class="boxm"/><text x="260" y="206" text-anchor="middle" class="bt">PPLX 27B</text><text x="260" y="225" text-anchor="middle" class="bs">llama.cpp · 127.0.0.1</text><text x="260" y="241" text-anchor="middle" class="bs">reads images</text>
-<rect x="380" y="60" width="160" height="74" rx="10" class="box"/><text x="460" y="90" text-anchor="middle" class="bt">simready MCP</text><text x="460" y="109" text-anchor="middle" class="bs">13 tools · stdio</text><text x="460" y="126" text-anchor="middle" class="bs">+ skill</text>
+<rect x="380" y="60" width="160" height="74" rx="10" class="box"/><text x="460" y="90" text-anchor="middle" class="bt">simready MCP</text><text x="460" y="109" text-anchor="middle" class="bs">17 tools · stdio</text><text x="460" y="126" text-anchor="middle" class="bs">+ skill</text>
 <rect x="566" y="60" width="160" height="74" rx="10" class="box"/><text x="646" y="90" text-anchor="middle" class="bt">Local server</text><text x="646" y="109" text-anchor="middle" class="bs">import · env specs</text><text x="646" y="126" text-anchor="middle" class="bs">trials · one GPU job</text>
 <rect x="380" y="176" width="346" height="74" rx="10" class="box"/><text x="553" y="206" text-anchor="middle" class="bt">Isaac Lab 3 + Newton + RSL-RL</text><text x="553" y="225" text-anchor="middle" class="bs">generated task · 4,096 robots · checkpoints · video</text>
 <rect x="772" y="60" width="174" height="74" rx="10" class="box"/><text x="859" y="88" text-anchor="middle" class="bt">SimReady Central</text><text x="859" y="107" text-anchor="middle" class="bs">search · manifests</text><text x="859" y="124" text-anchor="middle" class="bs">Hugging Face downloads</text>
@@ -201,7 +224,9 @@ Arguments:  /home/YOU/simready-perplexity-agent/mcp/simready-mcp.mjs</code></pre
 <section><div class="wrap">
 <h2>Limits</h2>
 <ul>
-<li><b>Four-legged robots only.</b> A humanoid (DEEP Robotics DR02) and a gripper (Robotiq Hand-E) import correctly, and the tools say plainly that no environment can be built for them.</li>
+<li><b>Training is for four-legged robots only.</b> Any robot can go in a scene, but only quadrupeds get a training environment.</li>
+<li><b>A scene test checks that the scene loads and holds still.</b> It does not make the robot perform a task such as picking up the tool.</li>
+<li><b>Scenes tested:</b> an arm on a table with a tool, and a quadruped beside the same table. Humanoids and grippers are untested in scenes.</li>
 <li><b>Two robots tested.</b> Lite3 trained to a walking policy. X30 builds and trains but was not trained to completion.</li>
 <li><b>Rough terrain builds and runs, but no policy has been trained on it to completion.</b></li>
 <li><b>Not yet run inside the Perplexity chat.</b> Every result here came from calling the same MCP tools directly, and the picture reading from calling the local model with the skill as its instructions.</li>

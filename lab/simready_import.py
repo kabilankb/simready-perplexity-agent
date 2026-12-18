@@ -89,6 +89,7 @@ def inspect(usd_path):
     base_z = 0.0
     if art_root is not None:
         base_z = UsdGeom.Xformable(art_root).ComputeLocalToWorldTransform(Usd.TimeCode.Default()).ExtractTranslation()[2]
+    root_z = UsdGeom.Xformable(root).ComputeLocalToWorldTransform(Usd.TimeCode.Default()).ExtractTranslation()[2]
     attr = root.GetAttribute("isaac:robotType")
     base_path = None                                    # the root body's path under the robot prim
     if art_root is not None and art_root.HasAPI(UsdPhysics.RigidBodyAPI):
@@ -97,6 +98,9 @@ def inspect(usd_path):
             "base_path": base_path or base,
             "mass": round(mass, 3), "robot_type": (attr.Get() if attr and attr.HasValue() else None),
             "leg_drop": round((base_z - box.GetMin()[2]) * mpu, 4),
+            # where the asset's own origin sits between its lowest and highest point [m]
+            "below_origin": round((root_z - box.GetMin()[2]) * mpu, 4),
+            "above_origin": round((box.GetMax()[2] - root_z) * mpu, 4),
             "size": [round((box.GetMax()[i] - box.GetMin()[i]) * mpu, 3) for i in range(3)]}
 
 
@@ -158,6 +162,23 @@ def describe(name, info, usd_path):
     return entry, notes
 
 
+def describe_articulation(info):
+    """What a scene needs to hold any articulated asset in its default pose: joint targets inside
+    the limits, gains from the mass, and whether to pin its base (anything without feet)."""
+    joints = info["joints"]
+    pose = {}
+    for j in joints:
+        lo, hi = j["lo"], j["hi"]
+        pose[j["name"]] = 0.0 if lo is None or hi is None or lo <= 0.0 <= hi else round((lo + hi) / 2, 3)
+    mass = info["mass"] or 5.0
+    stiffness = round(min(max(2.0 * mass, 15.0), 200.0), 1)
+    forces = [j["max_force"] for j in joints if j["max_force"]]
+    feet = [b for b in info["bodies"] if FOOT_RE.search(b)]
+    return {"default_joint_pos": pose, "stiffness": stiffness, "damping": round(stiffness / 40.0, 2),
+            "effort_limit": round(min(forces), 2) if forces else None, "base_body": info["base_body"],
+            "base_path": info["base_path"], "fixed_base": len(feet) < 2, "mass": mass, "joints": len(joints)}
+
+
 def _parent_via_name(body, bodies, by_child):
     """A foot on a fixed joint has no revolute parent: fall back to the sibling body that shares its prefix."""
     prefix = re.split(r"[_\-]", body)[0]
@@ -188,7 +209,17 @@ def main():
     reg_path = Path(a.assets_dir) / "registry.json"
     reg = json.loads(reg_path.read_text()) if reg_path.exists() else {}
     record = {"name": name, "trainable": False, "usd_path": pkg["root_usd"]}
-    record.update(entry or {})
+    if info["joints"]:                                  # any robot: enough to stand it in a scene
+        record.update(describe_articulation(info))
+        record["kind"] = "robot"
+    else:
+        record["kind"] = "prop"
+        record["mass"] = info["mass"] or None
+    if entry:                                           # four-legged: also enough to train it
+        record.update(entry)
+        record["fixed_base"] = False
+    record.update({"below_origin": info["below_origin"], "above_origin": info["above_origin"],
+                   "robot_type": info["robot_type"]})
     record.update({"license": pkg["license"], "owner": pkg["owner"], "source_url": pkg["source_url"],
                    "revision": pkg["revision"], "megabytes": pkg["megabytes"], "size_m": info["size"]})
     reg["robots"] = [r for r in reg.get("robots", []) if r.get("name") != name] + [record]
@@ -198,7 +229,7 @@ def main():
            "license": pkg["license"], "megabytes": pkg["megabytes"], "files": pkg["files"],
            "root_usd": pkg["root_usd"], "robot_type": info["robot_type"], "mass_kg": info["mass"],
            "size_m": info["size"], "bodies": len(info["bodies"]), "revolute_joints": len(info["joints"]),
-           "trainable": bool(entry), "notes": notes}
+           "kind": record["kind"], "trainable": bool(entry), "notes": notes}
     if entry:
         out.update({"robot": name, "feet": entry["feet"], "base_body": entry["base_body"],
                     "standing_height_m": entry["standing_height"], "default_joint_pos": entry["default_joint_pos"],
