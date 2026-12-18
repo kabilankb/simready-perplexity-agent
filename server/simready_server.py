@@ -49,10 +49,12 @@ PORT = int(os.environ.get("SIMREADY_PORT", "5571"))
 
 
 def _find_isaac_lab():
-    for d in (os.environ.get("SIMREADY_LAB_DIR"), "~/IsaacLab", "~/projects/isaac-sim/IsaacLab-develop"):
-        if d and (Path(d).expanduser() / "source" / "isaaclab").is_dir():
-            return Path(d).expanduser()
-    return Path("~/IsaacLab").expanduser()
+    """SIMREADY_LAB_DIR if set; otherwise the first Isaac Lab checkout that has a uv .venv."""
+    if os.environ.get("SIMREADY_LAB_DIR"):
+        return Path(os.environ["SIMREADY_LAB_DIR"]).expanduser()
+    found = [Path(d).expanduser() for d in ("~/IsaacLab", "~/IsaacLab-main", "~/projects/isaac-sim/IsaacLab-develop")
+             if (Path(d).expanduser() / "source" / "isaaclab").is_dir()]
+    return next((d for d in found if (d / ".venv" / "bin" / "python").exists()), found[0] if found else Path("~/IsaacLab").expanduser())
 
 
 LAB_DIR = _find_isaac_lab()
