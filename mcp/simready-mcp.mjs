@@ -119,6 +119,14 @@ async function viewScene(a){
   while (Date.now() < until){
     const ok = await new Promise((resolve)=>{ const rq = http.get(s.viewer_url.replace("localhost","127.0.0.1"), (res)=>{ res.resume(); resolve(res.statusCode === 200); }); rq.setTimeout(1500, ()=>rq.destroy(new Error("timeout"))); rq.on("error", ()=>resolve(false)); });
     if (ok){ s.viewer_ready = true; return s; }
+    // the viewer process ended before its page came up: say why instead of waiting
+    const st = await api("GET","/status");
+    if (st && st.running === false){
+      const why = await api("GET","/scene/view/result");
+      const reason = (why && why.error) || "see the log";
+      return { error: "the viewer stopped while starting: " + reason, log: s.log,
+               fix: /viser/.test(reason) ? "install the viewer package in the Isaac Lab environment: uv pip install viser" : undefined };
+    }
     await new Promise(r=>setTimeout(r, 1500));
   }
   s.viewer_ready = false;

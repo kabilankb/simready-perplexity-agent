@@ -208,7 +208,7 @@ sudo apt-get update && sudo apt-get install perplexity
 ```bash
 git clone https://github.com/isaac-sim/IsaacLab ~/IsaacLab
 cd ~/IsaacLab && UV_HTTP_TIMEOUT=600 uv sync
-uv pip install moviepy          # for the recordings
+uv pip install moviepy viser    # for the recordings and the live 3D viewer
 ```
 
 **3. Get this project and check it.** The self-test needs no GPU, no Isaac Lab and no network.

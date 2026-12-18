@@ -726,6 +726,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/scenes":
                 self._send(200, {"scenes": [{"scene": s["id"], "robot": s["robot"],
                                              "props": [p["name"] for p in s["props"]]} for s in registry().get("scenes", [])]})
+            elif path == "/scene/view/result":
+                p = LOG_DIR / "scene_view.json"
+                self._send(200, json.loads(p.read_text()) if p.exists() else {})
             elif path == "/scene/report":
                 self._send(200, scene_report(q.get("scene")))
             elif path == "/trail":
