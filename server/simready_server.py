@@ -111,10 +111,14 @@ def env_by_id(env_id):
 
 
 # --------------------------------------------------------------------------- SimReady Central
-def search(query, limit=5):
-    """The one call that sends anything out: the search words go to NVIDIA's public catalog."""
-    url = f"{SERVICE}/search?" + urlencode({"description": query, "limit": max(1, min(int(limit), 10)),
-                                            "return_metadata": "true", "return_root_prims": "true"})
+def search(query, limit=5, file_name=None):
+    """The one call that sends anything out: the search words go to NVIDIA's public catalog.
+    file_name narrows it to files whose name matches a wildcard, e.g. '*so101*'."""
+    params = {"description": query, "limit": max(1, min(int(limit), 10)),
+              "return_metadata": "true", "return_root_prims": "true"}
+    if file_name:
+        params["file_name"] = file_name
+    url = f"{SERVICE}/search?" + urlencode(params)
     with urllib.request.urlopen(url, timeout=60) as r:
         hits = json.load(r)
     out = []
@@ -225,15 +229,33 @@ def find_or_import(words, is_robot):
         if n and (n in w or w in n or (tokens and all(t in n for t in tokens))):
             return r, f"{r['name']} was already imported"
     query = words if (not is_robot or re.search(r"robot|arm|quadruped|humanoid|gripper", str(words), re.I)) else f"{words} robot"
-    hits = search(query, 6)
+    # A model name ("SO-101", "X30") is matched against file names first: the description
+    # search alone returned a different maker's arm for "SO-101".
+    models = [m for m in (_norm(t) for t in re.split(r"\s+", str(words))) if re.search(r"\d", m) and len(m) >= 3]
+    hits = []
+    for m in models:
+        hits += search(query, 6, file_name=f"*{m}*")
+    hits += search(query, 6)
     if not hits:
         raise Refused(f"nothing found on SimReady Central for '{words}'")
-    pick = next((h for h in hits if h["name"] and (_norm(h["name"]) in w or w in _norm(h["name"]))), hits[0])
+
+    def matches(h):
+        n = _norm(h.get("name") or "") + _norm(h.get("url", "").rsplit("/", 1)[-1])
+        return bool(n) and (any(m in n for m in models) if models else (tokens and all(t in n for t in tokens)))
+
+    pick = next((h for h in hits if matches(h)), None)
+    if pick is None and models:
+        # never swap in a different model for the one that was named
+        raise Refused(f"'{words}' was not found on SimReady Central. Closest results: "
+                      + ", ".join(f"{h['name']} ({h.get('type')}, {h.get('by')})" for h in hits[:5]))
+    exact = pick is not None
+    pick = pick or hits[0]
     imp = import_asset(pick["url"])
     if imp.get("error"):
         raise Refused(imp["error"])
     rec = next(r for r in robots() if r["name"] == imp["imported"])
-    return rec, f"imported {imp['imported']} ({imp['megabytes']} MB, licence {imp['license']}) from {imp['from']}"
+    how = "" if exact else f" (no exact match for '{words}': this was the top result)"
+    return rec, f"imported {imp['imported']} ({imp['megabytes']} MB, licence {imp['license']}) from {imp['from']}{how}"
 
 
 def build_scene(robot, props=None, robot_on_furniture=False):
