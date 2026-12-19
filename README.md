@@ -178,7 +178,7 @@ Setup on the GB10 is the same as below, with two differences: the MCP command is
 tmux new-session -d -s simready "bash ~/simready-perplexity-agent/server/start.sh > ~/simready-server.log 2>&1"
 ```
 
-The timings in these tables come from calling the same MCP tools directly while Nemotron was loaded and serving. The chat-driven run with Nemotron choosing the tools is the recording at the top. On the GB10, Perplexity serves Nemotron as a language-only model, so there it reads the test's numbers and checks, not the picture.
+The timings in these tables come from calling the same MCP tools directly while Nemotron was loaded and serving. The chat-driven run with Nemotron choosing the tools is the recording at the top. On the GB10, Perplexity serves Nemotron as a language-only model, so there it reads the test's numbers and checks, not the picture. Qwen 27B, the other local model Perplexity offers on the GB10, also drives the tools: called directly with the skill as its instructions, it chose the same three tools for the same two requests (14 s for the search, 32 to 36 s for the scene build and test) and described the picture correctly when given it.
 
 ## The laptop
 
@@ -260,7 +260,7 @@ Put the SO-101 arm on a stainless table with a torx screwdriver, and test it.
 - **Two robots tested.** Lite3 trained to a walking policy. X30 builds and trains but was not trained to completion.
 - **Rough terrain builds and runs but no policy has been trained on it to completion.**
 - **Partly shown in the chat.** Search and scene build-and-test are recorded in the Perplexity chat on the GB10. The training flow, and the fixes listed above, were run by calling the same MCP tools directly and have not been recorded in the chat.
-- **The local model does not always see the picture.** On the GB10 Nemotron is served language-only; the picture reading was measured with PPLX 27B on the laptop.
+- **The local model does not always see the picture.** On the GB10 Nemotron is served language-only; the picture reading was measured with PPLX 27B on the laptop and with Qwen 27B on the GB10, both called directly. Whether the Perplexity chat passes a tool's picture to the model has not been confirmed.
 - **The gains are a starting point** worked out from the robot's mass, not the maker's controller gains.
 - **One algorithm.** The trials compare three PPO configurations, not different algorithms.
 - **Evaluation reads training metrics.** It is not a held-out test suite.
