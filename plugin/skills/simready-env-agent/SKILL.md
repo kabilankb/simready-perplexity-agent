@@ -25,22 +25,26 @@ scene. If they say train, walk, terrain or algorithm, it is a training environme
 
 Do these steps in order. One tool call each.
 
-1. **`build_scene`** with what the user said:
+1. **`build_scene`** with what the user said. This ONE call builds the scene, tests it and
+   opens the live 3D viewer in the browser. Do not call `test_scene` or `view_scene` after it.
    - `robot`: the robot's name or their words for it ("SO-101", "Fanuc arm", "Lite3").
    - `props`: a list with one entry per object they named, in their words
      (`["stainless table", "torx screwdriver"]`). Leave it out if they named none.
    - `robot_on_furniture`: `true` only if they said the robot is ON the table or bench.
+   - `auto`: `false` only if the user said to build without testing.
 2. **Report the scene**: the scene id, where the robot and each object were placed, whether
    the robot's base is pinned or free, each licence, and every line of `steps`.
-3. **`test_scene`** with that scene id, unless the user only asked to build it.
-4. **Report the test**: the `verdict` (PASS or FAIL), then every check as a list with its
-   `detail`. Give the `picture` and `video` file paths on their own lines so the user can
-   open them. Describe the picture ONLY if an image is attached to the tool result and you
+3. **Report the test** from `test`: the `verdict` (PASS or FAIL), then every check as a list
+   with its `detail`. Give the `picture` and `video` file paths on their own lines.
+   Describe the picture ONLY if an image is attached to the tool result and you
    can actually see it: where the robot is, where each object is, and anything that looks
    wrong. If you cannot see an image, do not describe one or guess what it shows; say the
    picture is saved at that path.
-5. If the user wants to look around the scene themselves: **`view_scene`**, and give them
-   `viewer_url` only when `viewer_ready` is true. It runs until `stop_job`.
+4. **Report the viewer** from `viewer`: if `viewer_ready` is true, give `viewer_url` and say
+   whether it was opened in the browser. Say it keeps running until they ask to stop it
+   (`stop_job`). If the viewer was skipped or has an `error`, say why.
+5. To test an existing scene again use `test_scene`; to reopen the viewer use `view_scene`.
+   Both close a running viewer first.
 
 If the verdict is FAIL, say which check failed and quote its detail. Do not retry with
 different settings unless the user asks.

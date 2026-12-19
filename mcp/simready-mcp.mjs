@@ -8,6 +8,7 @@
 // Talks only to the local server (server/simready_server.py, 127.0.0.1). The server is the
 // one that goes online, and only for search_assets / import_asset / setup_env.
 import http from "node:http";
+import { spawn } from "node:child_process";
 
 const HOST = process.env.SIMREADY_HOST || "127.0.0.1";
 const PORT = parseInt(process.env.SIMREADY_PORT || "5571", 10);
@@ -67,11 +68,12 @@ async function buildTools(){
       inputSchema:{ type:"object", properties:{ log:{ type:"string", description:"log name; omit for the latest run" } } } },
     { name:"watch_policy", description:"LOOK at the trained robot: records it and returns a motion-trail PICTURE (a robot that walked appears as a row of copies, one that stood still appears once) with a measured motion verdict. About a minute; needs a free GPU.",
       inputSchema:{ type:"object", properties:{ env, checkpoint:{ type:"string", description:"'best' (default) or a path" } }, required:["env"] } },
-    { name:"build_scene", description:"Build a simulation scene from ANY robot and ANY props: finds each one (already imported, or on NVIDIA SimReady Central, ONLINE), imports it, and lays them out: furniture on the floor, small objects on top of it, the robot beside it or on it. Works for arms, humanoids, quadrupeds and grippers. Returns the scene id and where everything was placed.",
+    { name:"build_scene", description:"Build a simulation scene from ANY robot and ANY props: finds each one (already imported, or on NVIDIA SimReady Central, ONLINE), imports it, and lays them out: furniture on the floor, small objects on top of it, the robot beside it or on it. Works for arms, humanoids, quadrupeds and grippers. Then, by itself, it TESTS the scene (PASS or FAIL with each check and a picture) and, if it passed, OPENS the live 3D viewer in the browser. One call does all three; about a minute; needs a free GPU. Returns the scene id, where everything was placed, the test and the viewer link.",
       inputSchema:{ type:"object", properties:{
         robot:{ type:"string", description:"the robot's name or search words, e.g. 'SO-101', 'Lite3', 'Fanuc arm'" },
         props:{ type:"array", items:{ type:"string" }, description:"objects to add, by name or search words, e.g. ['stainless table', 'torx screwdriver']" },
-        robot_on_furniture:{ type:"boolean", description:"true = put the robot ON the table (for arms). Default false: on the floor beside it." } }, required:["robot"] } },
+        robot_on_furniture:{ type:"boolean", description:"true = put the robot ON the table (for arms). Default false: on the floor beside it." },
+        auto:{ type:"boolean", description:"false = only build; do not test or open the viewer. Default true." } }, required:["robot"] } },
     { name:"test_scene", description:"Launch a built scene in the simulator and test it: holds the robot in its default pose and checks that the scene loads, nothing blows up, the robot holds its pose and every object stays where it was put. Returns PASS or FAIL with each check, and a PICTURE of the settled scene. About half a minute; needs a free GPU.",
       inputSchema:{ type:"object", properties:{ scene:{ type:"string", description:"scene id from build_scene or list_scenes" }, steps:{ type:"integer", description:"simulation steps (default 300)" } }, required:["scene"] } },
     { name:"view_scene", description:"Launch a built scene with the live 3D web viewer. Returns the viewer link. Runs until stop_job.",
@@ -96,8 +98,41 @@ async function watch(a){
   return { __content: [ { type:"text", text: JSON.stringify(t, null, 1) }, { type:"image", data: img, mimeType:"image/jpeg" } ] };
 }
 
+// The live viewer holds the one GPU slot. Close it before another scene job starts.
+async function closeViewer(){
+  const st = await api("GET","/status");
+  if (st && st.running && st.kind === "scene-view"){ await api("POST","/stop", {}); await new Promise(r=>setTimeout(r, 2000)); return true; }
+  return false;
+}
+
+// Open a link in the desktop's browser, when there is a desktop.
+function openInBrowser(url){
+  if (process.env.SIMREADY_NO_BROWSER || !(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)) return false;
+  try { const c = spawn("xdg-open", [url], { detached:true, stdio:"ignore" }); c.on("error", ()=>{}); c.unref(); return true; } catch { return false; }
+}
+
+// Build, then test, then open the live viewer: one request does all three.
+async function buildScene(a){
+  const b = await api("POST","/scene/build", keep({ robot:a.robot, props:a.props, robot_on_furniture:a.robot_on_furniture }), 1500000);
+  if (b.error || !b.scene || a.auto === false) return b;
+  delete b.next;
+  const out = { ...b };
+  const t = await testScene({ scene:b.scene });
+  let img = null;
+  if (t.__content){ out.test = JSON.parse(t.__content[0].text); img = t.__content[1]; } else out.test = t;
+  if (out.test.error || out.test.verdict !== "PASS"){ out.viewer = { skipped:"the test did not pass, so the viewer was not opened" }; }
+  else {
+    const v = await viewScene({ scene:b.scene });
+    out.viewer = v.error ? v : { viewer_url:v.viewer_url, viewer_ready:v.viewer_ready, opened_in_browser: v.viewer_ready ? openInBrowser(v.viewer_url) : false, note:"runs until stop_job" };
+  }
+  const content = [ { type:"text", text: JSON.stringify(out, null, 1) } ];
+  if (img) content.push(img);
+  return { __content: content };
+}
+
 // Start the scene test, wait for it, then return the checks with the picture.
 async function testScene(a){
+  await closeViewer();
   const s = await api("POST","/scene/test", keep({ scene:a.scene, steps:a.steps }));
   if (s.error) return s;
   const until = Date.now() + 300000;
@@ -113,6 +148,7 @@ async function testScene(a){
 
 // Start the viewer and wait until its page answers, so the link works when it is handed over.
 async function viewScene(a){
+  await closeViewer();
   const s = await api("POST","/scene/view", keep({ scene:a.scene }));
   if (s.error || !s.viewer_url) return s;
   const until = Date.now() + 90000;
@@ -146,7 +182,7 @@ async function call(name, a){
   if (name==="training_status"){ const t = await api("GET","/training"); delete t.reward_curve; return t; }
   if (name==="evaluate_run") return api("GET","/training"+(a.log ? "?log="+encodeURIComponent(a.log) : ""));
   if (name==="watch_policy") return watch(a);
-  if (name==="build_scene") return api("POST","/scene/build", keep({ robot:a.robot, props:a.props, robot_on_furniture:a.robot_on_furniture }), 1500000);
+  if (name==="build_scene") return buildScene(a);
   if (name==="test_scene") return testScene(a);
   if (name==="view_scene") return viewScene(a);
   if (name==="list_scenes") return api("GET","/scenes");
