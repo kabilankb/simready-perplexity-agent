@@ -38,7 +38,7 @@ import tempfile
 import threading
 import time
 import urllib.request
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote_plus, urlencode
 
@@ -112,16 +112,55 @@ def env_by_id(env_id):
 
 
 # --------------------------------------------------------------------------- SimReady Central
+SEARCH_WAIT = float(os.environ.get("SIMREADY_SEARCH_WAIT", "15"))
+_SEARCH = {"quick_until": 0.0, "limited": False}
+
+
+def _fetch_json(url, wait):
+    """GET with a limit on the WHOLE request. urlopen's own timeout only limits each read,
+    so a server that trickles its answer could hold a request for minutes."""
+    box = {}
+
+    def run():
+        try:
+            with urllib.request.urlopen(url, timeout=wait) as r:
+                box["ok"] = json.load(r)
+        except Exception as e:
+            box["err"] = e
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(wait)
+    if "ok" in box:
+        return box["ok"]
+    raise box.get("err") or TimeoutError(f"no complete answer within {wait:g} s")
+
+
 def search(query, limit=5, file_name=None):
     """The one call that sends anything out: the search words go to NVIDIA's public catalog.
     file_name narrows it to files whose name matches a wildcard, e.g. '*so101*'."""
-    params = {"description": query, "limit": max(1, min(int(limit), 10)),
-              "return_metadata": "true", "return_root_prims": "true"}
+    params = {"description": query, "limit": max(1, min(int(limit), 10)), "return_metadata": "true"}
     if file_name:
         params["file_name"] = file_name
-    url = f"{SERVICE}/search?" + urlencode(params)
-    with urllib.request.urlopen(url, timeout=60) as r:
-        hits = json.load(r)
+    # The full answer (maker, type, joints) can be slow when the catalogue is busy. Ask for it
+    # with a short wait, then fall back to the quick answer: names and links only.
+    hits, last = None, None
+    tries = [({"return_root_prims": "true"}, SEARCH_WAIT), ({}, SEARCH_WAIT), ({}, SEARCH_WAIT)]
+    if time.time() < _SEARCH["quick_until"]:
+        tries = tries[1:]          # the full answer just timed out: do not wait for it again yet
+    for extra, wait in tries:
+        try:
+            hits = _fetch_json(f"{SERVICE}/search?" + urlencode({**params, **extra}), wait)
+            _SEARCH["limited"] = not extra
+            break
+        except Exception as e:  # timeout, DNS, connection reset, 5xx
+            last = e
+            if extra:
+                _SEARCH["quick_until"] = time.time() + 600
+    if hits is None:
+        raise Refused(f"NVIDIA SimReady Central ({SERVICE}) did not answer: {type(last).__name__}: {last}. "
+                      "This machine's server is running; check the internet connection and try again. "
+                      "Assets that are already imported still work without it.")
     out = []
     for h in hits:
         props = ((h.get("root_prims") or [{}])[0].get("properties") or {})
@@ -705,7 +744,13 @@ class Handler(BaseHTTPRequestHandler):
                                trials_done=len(TRIALS["results"]), trials_total=len(PRESETS))
                 self._send(200, out)
             elif path == "/assets/search":
-                self._send(200, {"service": SERVICE, "results": search(q.get("q", ""), q.get("limit", 5))})
+                res = search(q.get("q", ""), q.get("limit", 5))
+                out = {"service": SERVICE, "results": res}
+                if _SEARCH["limited"]:
+                    out["note"] = ("The catalogue is answering slowly, so these are names and links only: "
+                                   "maker, type and joint count are not available right now. "
+                                   "Importing and building a scene still work.")
+                self._send(200, out)
             elif path == "/assets":
                 self._send(200, {"imported": [{k: r.get(k) for k in ("name", "kind", "trainable", "robot_type", "license",
                                                "owner", "megabytes", "mass", "joints")} for r in robots()]})
@@ -777,7 +822,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    srv = HTTPServer((HOST, PORT), Handler)
+    # one thread per request, so a slow catalogue search never blocks /status
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    srv.daemon_threads = True
     print(f"SimReady agent server on {HOST}:{PORT}")
     print(f"  Isaac Lab: {LAB_DIR}  python: {LAB_PYTHON}  ({'found' if LAB_PYTHON.exists() else 'NOT FOUND'})")
     print(f"  assets: {ASSETS_DIR}  ({len(robots())} robots, {len(envs())} environments)")
