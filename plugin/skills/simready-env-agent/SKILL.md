@@ -35,8 +35,10 @@ Do these steps in order. One tool call each.
 3. **`test_scene`** with that scene id, unless the user only asked to build it.
 4. **Report the test**: the `verdict` (PASS or FAIL), then every check as a list with its
    `detail`. Give the `picture` and `video` file paths on their own lines so the user can
-   open them. Then describe the picture in one or two sentences: where the robot is, where
-   each object is, and anything that looks wrong (an object on the floor, a robot lying down).
+   open them. Describe the picture ONLY if an image is attached to the tool result and you
+   can actually see it: where the robot is, where each object is, and anything that looks
+   wrong. If you cannot see an image, do not describe one or guess what it shows; say the
+   picture is saved at that path.
 5. If the user wants to look around the scene themselves: **`view_scene`**, and give them
    `viewer_url` only when `viewer_ready` is true. It runs until `stop_job`.
 
@@ -119,5 +121,6 @@ If the user only asked to set up the environment, stop after step 2 and offer st
 - Not learned: `fell_over` near 1 or reward near 0. Suggest more iterations first.
 - `watch_policy`: take the verdict from `measured_motion.verdict` (KEPT MOVING = walking,
   STOPPED = standing still). Use the picture to describe the robots and to check that
-  none is lying on the floor.
+  none is lying on the floor, but only if you can actually see it. Never describe a picture
+  you were not shown.
 - Each asset keeps its maker's licence. State it once so the user can credit them.
