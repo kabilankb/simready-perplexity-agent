@@ -2,17 +2,17 @@
 
 [![Self-test](https://github.com/kabilankb/simready-perplexity-agent/actions/workflows/selftest.yml/badge.svg)](https://github.com/kabilankb/simready-perplexity-agent/actions/workflows/selftest.yml)
 
-**One prompt builds a robot training environment.** Tell Perplexity Portable Computer which robot you want and where it should walk. The agent finds the robot on NVIDIA SimReady Central, imports it, builds the environment you described, picks a training configuration by measuring the options, and trains it, on a local model and one Dell machine: PPLX 27B on a Pro Max 16 Plus laptop, or NVIDIA Nemotron 3.5 Bolt 74B on a Pro Max with GB10.
+**One prompt builds a robot training environment.** Tell Perplexity Portable Computer which robot you want and where it should walk. The agent finds the robot on NVIDIA SimReady Central, imports it, builds the environment you described, picks a training configuration by measuring the options, and trains it, on a local model and one Dell machine: PPLX 27B on a Pro Max 16 Plus laptop, or Qwen 27B on a Pro Max with GB10.
 
-**[Project page](https://kabilankb.github.io/simready-perplexity-agent/)** · [On the GB10](#on-the-dell-pro-max-with-gb10-with-nemotron-35-bolt-74b) · [Setup](#setup) · [Results](#results-on-the-laptop) · [How it works](#how-it-works) · [Limits](#limits)
+**[Project page](https://kabilankb.github.io/simready-perplexity-agent/)** · [On the GB10](#on-the-dell-pro-max-with-gb10-with-qwen-27b) · [Setup](#setup) · [Results](#results-on-the-laptop) · [How it works](#how-it-works) · [Limits](#limits)
 
 ![DEEP Robotics Lite3 walking, shown as a motion trail](docs/media/lite3-trail.jpg)
 
 *DEEP Robotics Lite3, found, imported, set up and trained from one request. Asset by DEEP Robotics, CC-BY-4.0, via NVIDIA SimReady Central. Recording: [`docs/media/lite3-walk.mp4`](docs/media/lite3-walk.mp4).*
 
-## Watch it run: Nemotron 3.5 Bolt 74B on the GB10
+## Watch it run in the Perplexity chat on the GB10
 
-A screen recording of Perplexity Portable Computer on the Dell Pro Max with GB10, with NVIDIA Nemotron 3.5 Bolt 74B as the local model: [watch on the project page](https://kabilankb.github.io/simready-perplexity-agent/#chat) or open [`docs/media/gb10-chat.mp4`](docs/media/gb10-chat.mp4).
+A screen recording of Perplexity Portable Computer on the Dell Pro Max with GB10, working locally. It was recorded before the project switched to Qwen 27B on the GB10, so the model label in the recording shows the earlier model: [watch on the project page](https://kabilankb.github.io/simready-perplexity-agent/#chat) or open [`docs/media/gb10-chat.mp4`](docs/media/gb10-chat.mp4).
 
 [![Perplexity chat on the GB10: the scene test passed with all four checks](docs/media/gb10-chat-poster.jpg)](https://kabilankb.github.io/simready-perplexity-agent/#chat)
 
@@ -147,9 +147,9 @@ Nothing here is specific to one robot. The two robots tested store their bodies 
 
 **What goes online:** `setup_env`, `search_assets` and `import_asset` contact NVIDIA's SimReady Central search service and download from Hugging Face. They send your search words and nothing else. Training, trials, evaluation and watching are local, and no cloud model is called at any point.
 
-## On the Dell Pro Max with GB10, with Nemotron 3.5 Bolt 74B
+## On the Dell Pro Max with GB10, with Qwen 27B
 
-The same project runs unchanged on the GB10 desktop. There Perplexity Portable Computer serves **NVIDIA Nemotron 3.5 Bolt 74B** as the local model, and the simulator trains beside it in the same 128 GB of unified memory.
+The same project runs unchanged on the GB10 desktop. There Perplexity Portable Computer serves **Qwen 27B** as the local model, and the simulator trains beside it in the same 128 GB of unified memory.
 
 ![SO-101 arm on a stainless table with a screwdriver, rendered on the GB10](docs/media/scene-gb10.jpg)
 
@@ -157,12 +157,11 @@ Measured on the GB10 with the model loaded:
 
 | What | Result |
 |---|---|
-| Environment from one `setup_env` call | 13 s, including a 37 MB download |
-| Train the Lite3: 300 iterations, 4,096 robots | 3 min 14 s, 190,000 simulation steps per second |
-| Outcome | Reward 36.05; 97.7% of episodes ran to the end |
-| Arm scene built from nothing (three downloads) | 22 s |
-| Arm scene test | PASS in 26 s, all four checks |
-| Memory in use before training, model loaded | 94 GB of 121 GB usable |
+| Train the Lite3: 300 iterations, 4,096 robots | 2 min 44 s, about 180,000 simulation steps per second |
+| Outcome | Reward 35.65; 97.3% of episodes ran to the end |
+| Arm scene built, tested and opened in the viewer, one tool call | 31 s |
+| Arm scene test alone | PASS in 23 s, all four checks |
+| Memory in use, model loaded | 94 GB of 121 GB usable before training, 97 GB during |
 
 | Component | Specification |
 |---|---|
@@ -171,7 +170,7 @@ Measured on the GB10 with the model loaded:
 | Memory / storage | 128 GB unified memory shared by CPU and GPU; 4 TB NVMe SSD |
 | Operating system | Ubuntu 24.04.5 LTS (arm64), NVIDIA driver 580.196 |
 | Harness | Perplexity Portable Computer 26.12.1, Local mode, cloud models blocked |
-| Local model | NVIDIA Nemotron 3.5 Bolt 74B (23 GB on disk), served by vLLM in a container Perplexity manages, on 127.0.0.1, with speculative decoding and 65% of GPU memory reserved |
+| Local model | Qwen 27B (Perplexity's Qwen 3.8 27B build, 26 GB on disk), served by vLLM in a container Perplexity manages, on 127.0.0.1, with speculative decoding, a 262,144-token context and 65% of GPU memory reserved; it reads pictures as well as text |
 | Simulation and training | Isaac Lab 3.0 (arm64, installed with uv in 7 minutes), Newton physics, PyTorch 2.11, RSL-RL |
 
 Setup on the GB10 is the same as below, with two differences: the MCP command is `/usr/bin/node`, and the server is best left running in tmux:
@@ -180,7 +179,7 @@ Setup on the GB10 is the same as below, with two differences: the MCP command is
 tmux new-session -d -s simready "bash ~/simready-perplexity-agent/server/start.sh > ~/simready-server.log 2>&1"
 ```
 
-The timings in these tables come from calling the same MCP tools directly while Nemotron was loaded and serving. The chat-driven run with Nemotron choosing the tools is the recording at the top. On the GB10, Perplexity serves Nemotron as a language-only model, so there it reads the test's numbers and checks, not the picture. Qwen 27B, the other local model Perplexity offers on the GB10, also drives the tools: called directly with the skill as its instructions, it chose the same three tools for the same two requests (14 s for the search, 32 to 36 s for the scene build and test) and described the picture correctly when given it.
+The timings in these tables come from calling the same MCP tools directly while Qwen 27B was loaded and serving. Qwen 27B was also driven directly with the skill as its instructions and the real tool lists: it chose `search_assets` for a search (14 s) and a single `build_scene` call for a scene, and described the test picture correctly when given it. The chat recording at the top was made earlier, before the switch to Qwen 27B, and its model label shows the model in use then; a chat recording with Qwen 27B has not been made yet.
 
 ## The laptop
 
@@ -262,7 +261,7 @@ Put the SO-101 arm on a stainless table with a torx screwdriver, and test it.
 - **Two robots tested.** Lite3 trained to a walking policy. X30 builds and trains but was not trained to completion.
 - **Rough terrain builds and runs but no policy has been trained on it to completion.**
 - **Partly shown in the chat.** Search and scene build-and-test are recorded in the Perplexity chat on the GB10. The training flow, and the fixes listed above, were run by calling the same MCP tools directly and have not been recorded in the chat.
-- **The local model does not always see the picture.** On the GB10 Nemotron is served language-only; the picture reading was measured with PPLX 27B on the laptop and with Qwen 27B on the GB10, both called directly. Whether the Perplexity chat passes a tool's picture to the model has not been confirmed.
+- **The local model does not always see the picture.** The picture reading was measured with PPLX 27B on the laptop and with Qwen 27B on the GB10, both called directly. Whether the Perplexity chat passes a tool's picture to the model has not been confirmed.
 - **The gains are a starting point** worked out from the robot's mass, not the maker's controller gains.
 - **One algorithm.** The trials compare three PPO configurations, not different algorithms.
 - **Evaluation reads training metrics.** It is not a held-out test suite.

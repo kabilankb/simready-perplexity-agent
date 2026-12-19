@@ -57,7 +57,7 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <header class="hero"><div class="wrap">
 <p class="eyebrow">SimReady Perplexity Agent · Build with Perplexity</p>
 <h1>One prompt builds a robot training environment.</h1>
-<p class="lede">Tell Perplexity Portable Computer which robot you want and where it should walk. The agent finds it on NVIDIA SimReady Central, imports it, builds the environment you described, picks a training configuration by measuring the options, and trains it. It runs on two Dell systems: a Pro Max 16 Plus laptop with PPLX 27B, and a Pro Max with GB10 with NVIDIA Nemotron 3.5 Bolt 74B. On each, the local model and the training share one machine.</p>
+<p class="lede">Tell Perplexity Portable Computer which robot you want and where it should walk. The agent finds it on NVIDIA SimReady Central, imports it, builds the environment you described, picks a training configuration by measuring the options, and trains it. It runs on two Dell systems: a Pro Max 16 Plus laptop with PPLX 27B, and a Pro Max with GB10 with Qwen 27B. On each, the local model and the training share one machine.</p>
 <div class="btns"><a class="p" href="https://github.com/kabilankb/simready-perplexity-agent">View the code</a><a class="s" href="#chat">Watch it run</a><a class="s" href="#prompt">The prompt</a><a class="s" href="#scene">Build a scene</a><a class="s" href="#gb10">On the GB10</a><a class="s" href="#results">Results</a><a class="s" href="#setup">Set it up</a></div>
 <div class="stats">
 <div class="stat"><b>1 sentence</b><span>from a robot's name to a trained walking policy</span></div>
@@ -68,8 +68,8 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 </div></header>
 
 <section id="chat"><div class="wrap">
-<h2>Watch it run: Nemotron 3.5 Bolt 74B on the GB10</h2>
-<p class="sub">A screen recording of Perplexity Portable Computer on the Dell Pro Max with GB10, with NVIDIA Nemotron 3.5 Bolt 74B as the local model. The only edit is trimming the end.</p>
+<h2>Watch it run in the Perplexity chat on the GB10</h2>
+<p class="sub">A screen recording of Perplexity Portable Computer on the Dell Pro Max with GB10, working locally. The only edit is trimming the end. It was recorded before the project switched to Qwen 27B on the GB10, so the model label in the recording shows the earlier model.</p>
 <figure><video controls muted playsinline preload="metadata" poster="media/gb10-chat-poster.jpg"><source src="media/gb10-chat.mp4" type="video/mp4"></video><figcaption>Two requests in the chat. <b>Search SimReady Central for robot arms</b> calls <code>search_assets</code> and lists nine arms with maker and joint count in 18 seconds. <b>Put so101_new_calib and screw driver and test it</b> calls <code>build_scene</code> then <code>test_scene</code>, and reports PASS with all four checks in 46 seconds. The panel shows "You're working locally" throughout.</figcaption></figure>
 </div></section>
 
@@ -199,18 +199,17 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 </div></section>
 
 <section id="gb10"><div class="wrap">
-<h2>On the Dell Pro Max with GB10, with Nemotron 3.5 Bolt 74B</h2>
-<p class="sub">The same project runs unchanged on the GB10 desktop. There Perplexity Portable Computer serves NVIDIA's Nemotron 3.5 Bolt 74B as the local model, and the simulator trains beside it in the same 128 GB of unified memory.</p>
+<h2>On the Dell Pro Max with GB10, with Qwen 27B</h2>
+<p class="sub">The same project runs unchanged on the GB10 desktop. There Perplexity Portable Computer serves Qwen 27B as the local model, and the simulator trains beside it in the same 128 GB of unified memory.</p>
 <div class="grid2">
-<figure><img src="media/scene-gb10.jpg" alt="SO-101 arm on a stainless table with a screwdriver, rendered on the GB10" style="width:100%;border-radius:12px;border:1px solid var(--line)"><figcaption>Built and tested on the GB10 from nothing: three assets downloaded, laid out and simulated. Verdict: <span class="good">PASS</span>.</figcaption></figure>
+<figure><img src="media/scene-gb10.jpg" alt="SO-101 arm on a stainless table with a screwdriver, rendered on the GB10" style="width:100%;border-radius:12px;border:1px solid var(--line)"><figcaption>Built and tested on the GB10: three SimReady assets laid out and simulated. Verdict: <span class="good">PASS</span>.</figcaption></figure>
 <div class="card adv">
 <p class="tag">Measured on the GB10, model loaded</p>
-<h3>Training and scenes beside a 74B model</h3>
+<h3>Training and scenes beside the local model</h3>
 <ul>
-<li><b>Train a walking policy in 3 min 14 s.</b> Lite3, 300 iterations, 4,096 robots, 190,000 simulation steps per second. Reward 36.05; 97.7% of episodes ran to the end.</li>
-<li><b>Environment from one call in 13 s.</b> Search, a 37 MB download, reading the robot from its USD, and the built environment.</li>
-<li><b>Scene built in 22 s and tested in 26 s.</b> SO-101 arm, stainless table and torx screwdriver, all four checks passed.</li>
-<li><b>Memory headroom.</b> With the model loaded, 94 GB of the 121 GB usable was in use; the simulator and 4,096 robots fit in what was left.</li>
+<li><b>Train a walking policy in 2 min 44 s.</b> Lite3, 300 iterations, 4,096 robots, about 180,000 simulation steps per second. Reward 35.65; 97.3% of episodes ran to the end.</li>
+<li><b>Scene built, tested and opened in the viewer in 31 s.</b> One tool call. SO-101 arm, stainless table and torx screwdriver, all four checks passed.</li>
+<li><b>Memory headroom.</b> With the model loaded, 94 GB of the 121 GB usable was in use, rising to 97 GB while 4,096 robots trained.</li>
 </ul>
 </div>
 </div>
@@ -222,19 +221,19 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <tr><td>Memory / storage</td><td>128 GB unified memory shared by CPU and GPU; 4 TB NVMe SSD</td></tr>
 <tr><td>Operating system</td><td>Ubuntu 24.04.5 LTS (arm64), NVIDIA driver 580.196</td></tr>
 <tr><td>Harness</td><td>Perplexity Portable Computer 26.12.1, Local mode, cloud models blocked</td></tr>
-<tr><td>Local model</td><td><b>NVIDIA Nemotron 3.5 Bolt 74B</b> (23 GB on disk), served by vLLM in a container Perplexity manages, on 127.0.0.1, with speculative decoding and 65% of GPU memory reserved</td></tr>
+<tr><td>Local model</td><td><b>Qwen 27B</b> (Perplexity's Qwen 3.8 27B build, 26 GB on disk), served by vLLM in a container Perplexity manages, on 127.0.0.1, with speculative decoding, a 262,144-token context and 65% of GPU memory reserved; it reads pictures as well as text</td></tr>
 <tr><td>Simulation and training</td><td>Isaac Lab 3.0 (arm64, installed with uv in 7 minutes), Newton physics, PyTorch 2.11, RSL-RL</td></tr>
 </table>
 <h3>Two Dell systems, one project</h3>
 <table>
 <tr><th></th><th>Dell Pro Max 16 Plus (laptop)</th><th>Dell Pro Max with GB10</th></tr>
-<tr><td>Local model</td><td>PPLX 27B, llama.cpp</td><td>Nemotron 3.5 Bolt 74B, vLLM</td></tr>
+<tr><td>Local model</td><td>PPLX 27B, llama.cpp</td><td>Qwen 27B, vLLM</td></tr>
 <tr><td>Memory for model and simulator</td><td>24 GB GPU memory</td><td>128 GB unified memory</td></tr>
-<tr><td>Lite3 training speed, 4,096 robots</td><td>149,000 to 214,000 steps per second</td><td>190,000 steps per second</td></tr>
-<tr><td>Arm scene test</td><td>PASS in 21 s</td><td>PASS in 26 s</td></tr>
+<tr><td>Lite3 training speed, 4,096 robots</td><td>149,000 to 214,000 steps per second</td><td>about 180,000 steps per second</td></tr>
+<tr><td>Arm scene test</td><td>PASS in 21 s</td><td>PASS in 23 s</td></tr>
 <tr><td>Code changes needed</td><td>none</td><td>none</td></tr>
 </table>
-<p style="color:var(--mute);font-size:15px;margin-top:10px">The timings in these tables come from calling the same MCP tools directly while Nemotron was loaded and serving. The chat-driven run with Nemotron choosing the tools is the <a href="#chat">recording above</a>. On the GB10, Perplexity serves Nemotron as a language-only model, so there it reads the test's numbers and checks, not the picture. Qwen 27B, the other local model Perplexity offers on the GB10, also drives the tools: called directly with the skill as its instructions, it chose the same three tools for the same two requests (14 s for the search, 32 to 36 s for the scene build and test) and described the picture correctly when given it.</p>
+<p style="color:var(--mute);font-size:15px;margin-top:10px">The timings in these tables come from calling the same MCP tools directly while Qwen 27B was loaded and serving. Qwen 27B was also driven directly with the skill as its instructions and the real tool lists: it chose <code>search_assets</code> for a search (14 s) and a single <code>build_scene</code> call for a scene, and described the test picture correctly when given it. The <a href="#chat">chat recording above</a> was made earlier, before the switch to Qwen 27B, and its model label shows the model in use then; a chat recording with Qwen 27B has not been made yet.</p>
 </div></section>
 
 <section><div class="wrap">
@@ -286,7 +285,7 @@ Arguments:  /home/YOU/simready-perplexity-agent/mcp/simready-mcp.mjs</code></pre
 <li><b>Two robots tested.</b> Lite3 trained to a walking policy. X30 builds and trains but was not trained to completion.</li>
 <li><b>Rough terrain builds and runs, but no policy has been trained on it to completion.</b></li>
 <li><b>Partly shown in the chat.</b> Search and scene build-and-test are recorded in the Perplexity chat on the GB10. The training flow, and the fixes listed above, were run by calling the same MCP tools directly and have not been recorded in the chat.</li>
-<li><b>The local model does not always see the picture.</b> On the GB10 Nemotron is served language-only; the picture reading was measured with PPLX 27B on the laptop and with Qwen 27B on the GB10, both called directly. Whether the Perplexity chat passes a tool's picture to the model has not been confirmed.</li>
+<li><b>The local model does not always see the picture.</b> The picture reading was measured with PPLX 27B on the laptop and with Qwen 27B on the GB10, both called directly. Whether the Perplexity chat passes a tool's picture to the model has not been confirmed.</li>
 <li><b>The gains are a starting point</b> worked out from the robot's mass, not the maker's controller gains.</li>
 <li><b>One algorithm.</b> The trials compare three PPO configurations, not different algorithms.</li>
 </ul>
