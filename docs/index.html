@@ -115,6 +115,7 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <div class="card"><h3>test_scene</h3><p>Launches the scene, holds the robot in its default pose, checks the physics and returns PASS or FAIL with a picture.</p></div>
 <div class="card"><h3>view_scene</h3><p>Opens the live 3D web viewer, ready in about 12 seconds, so you can look around the scene yourself.</p></div>
 </div>
+<p><b>One request now does all three.</b> Since that recording, <code>build_scene</code> builds the scene, tests it and, when the test passes, opens the live 3D viewer in the browser by itself. Measured with Qwen 27B on the GB10: one tool call, 31 seconds from request to a tested scene with the viewer running.</p>
 <h3>What the first chat runs exposed, and what changed</h3>
 <div class="grid2">
 <figure><img src="media/scene-arm-floor.jpg" alt="SO-101 arm on the floor with a screwdriver within reach, framed closely" style="width:100%;border-radius:12px;border:1px solid var(--line)"><figcaption><b>Small scenes were hard to see and to use.</b> The camera stood too far back from a 27 cm arm and the screwdriver lay out of reach. The camera now frames what was placed, and objects go within reach.</figcaption></figure>

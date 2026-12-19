@@ -73,6 +73,8 @@ What the test checks, and what it found on that scene:
 
 The whole test took 21 seconds. Any robot can go in a scene: arms, grippers, humanoids and quadrupeds. A robot without feet is pinned by its base. The same request with the Lite3 quadruped standing beside the table also passed.
 
+**One request now does all three.** Since that recording, `build_scene` builds the scene, tests it and, when the test passes, opens the live 3D viewer in the browser by itself. Measured with Qwen 27B on the GB10: one tool call, 31 seconds from request to a tested scene with the viewer running.
+
 What the first chat runs exposed, and what changed:
 
 | Small scenes | A big arm on a box |
