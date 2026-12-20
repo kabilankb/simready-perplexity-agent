@@ -52,6 +52,8 @@ async function buildTools(){
     { name:"import_asset", description:"Download one SimReady asset by its url from search_assets (ONLINE) and read the robot from its USD. setup_env does this for you.",
       inputSchema:{ type:"object", properties:{ url:{ type:"string", description:"url exactly as returned by search_assets" }, max_mb:{ type:"integer" } }, required:["url"] } },
     { name:"list_assets", description:"Robots imported on this machine, with licence and whether each can be trained.", inputSchema:none },
+    { name:"validate_asset", description:"Check an imported robot or object against NVIDIA's SimReady specification with the official simready-validate tool: is the USD file a valid SimReady Robotics-Prop or Robot-Body? Returns pass or fail per profile and the requirement ids that block it. A static file check, a few seconds, no GPU.",
+      inputSchema:{ type:"object", properties:{ name:{ type:"string", description:"the imported asset's name from list_assets, or part of it" } }, required:["name"] } },
     { name:"list_envs", description:"Environments built so far: robot, terrain, speed, pushes and the training configuration each will use.", inputSchema:none },
     { name:"pick_algorithm", description:"Find the best training configuration for an environment by measurement: trains each PPO configuration for a short while and keeps the one with the highest reward. Takes a few minutes and needs a free GPU. Use for 'which algorithm is best', 'pick the best algorithm'.",
       inputSchema:{ type:"object", properties:{ env, trial_iterations:{ type:"integer", description:"iterations per trial (default 80)" } }, required:["env"] } },
@@ -175,6 +177,7 @@ async function call(name, a){
   if (name==="search_assets") return api("GET","/assets/search?q="+encodeURIComponent(a.query||"")+"&limit="+encodeURIComponent(a.limit||5), null, 70000);
   if (name==="import_asset") return api("POST","/assets/import", keep({ url:a.url, max_mb:a.max_mb }), 1500000);
   if (name==="list_assets") return api("GET","/assets");
+  if (name==="validate_asset") return api("GET","/assets/validate?name="+encodeURIComponent(a.name||""), null, 700000);
   if (name==="list_envs") return api("GET","/envs");
   if (name==="pick_algorithm") return api("POST","/algorithm/pick", keep({ env:a.env, trial_iterations:a.trial_iterations }));
   if (name==="algorithm_report") return api("GET","/algorithm"+(a.env ? "?env="+encodeURIComponent(a.env) : ""));

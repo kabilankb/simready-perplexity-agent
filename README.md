@@ -75,6 +75,20 @@ The whole test took 21 seconds. Any robot can go in a scene: arms, grippers, hum
 
 **One request now does all three.** Since that recording, `build_scene` builds the scene, tests it and, when the test passes, opens the live 3D viewer in the browser by itself. Measured with Qwen 27B on the GB10: one tool call, 31 seconds from request to a tested scene with the viewer running.
 
+### Checked against NVIDIA's SimReady specification
+
+The agent can also ask NVIDIA's own validator, `simready-validate` from [SimReady Foundation](https://github.com/NVIDIA/simready-foundation), whether an imported asset meets the specification (`validate_asset`). This is a static check of the USD file, separate from the physics test.
+
+| Asset | Profile | Result |
+|---|---|---|
+| Stainless table, torx screwdriver | Robotics-Prop 4.0.0 | passed |
+| SO-101 arm, UR10e arm | Robot-Body 4.0.0 | passed |
+| Sealed cardboard box | Robotics-Prop 4.0.0 | not passed: one texture rule (VM.TEX.003) |
+| Lite3, X30 quadrupeds | Robot-Body 4.0.0 | not passed: RV.004, and for the Lite3 three rigid-body rules |
+| All three props | Robotics-Prop 5.0.0 (newest) | not passed: the new forward-axis rule (AF.001) |
+
+The assets that did not pass still loaded and simulated in the tests above: the validator checks the file against the written specification, not whether it runs. The validator is optional: install it with `uv venv ~/simready-foundation/.venv --python 3.12 && uv pip install --python ~/simready-foundation/.venv/bin/python simready-validate simready-foundation-tier-core usd-core`.
+
 What the first chat runs exposed, and what changed:
 
 | Small scenes | A big arm on a box |
@@ -131,7 +145,7 @@ The algorithm is PPO from RSL-RL in every case: it is what Isaac Lab ships for t
 
 ```
 You ──► Perplexity Portable Computer ──► simready MCP server ──► local server ──► Isaac Lab 3
-        (harness, Local mode)            (17 tools, stdio)       127.0.0.1:5571   Newton + RSL-RL
+        (harness, Local mode)            (18 tools, stdio)       127.0.0.1:5571   Newton + RSL-RL
               ▲                          + skill                      │
               ▼                                                       ▼ only for search and import
           PPLX 27B (same GPU)                              NVIDIA SimReady Central · Hugging Face
@@ -140,7 +154,7 @@ You ──► Perplexity Portable Computer ──► simready MCP server ──�
 - **`lab/simready_import.py`** downloads a package through SimReady Central's manifest and reads the robot from the USD with OpenUSD: bodies, joints, limits, drive limits, mass, feet and root body. It derives a standing pose from the joint limits: a knee is a joint whose range excludes zero, and the thigh is set to half the knee angle so the foot sits under the hip.
 - **`lab/simready_tasks.py`** turns each environment request into an Isaac Lab task. It starts from Isaac Lab's stock velocity-tracking environment and swaps in the robot, its body names, the terrain, the speed range and the pushes.
 - **`server/simready_server.py`** is a standard-library Python server: search, import, environment specs, the trials, one GPU job at a time, log parsing and checkpoints.
-- **`mcp/simready-mcp.mjs`** exposes 17 tools to Perplexity. Environment ids are offered as a fixed list.
+- **`mcp/simready-mcp.mjs`** exposes 18 tools to Perplexity. Environment ids are offered as a fixed list.
 - **`plugin/`** holds the skill that turns one request into the six steps.
 
 Nothing here is specific to one robot. The two robots tested store their bodies at different depths in the USD, and the same code handled both after it was taught to follow the asset's own structure.
@@ -270,7 +284,7 @@ Put the SO-101 arm on a stainless table with a torx screwdriver, and test it.
 
 ```
 server/   simready_server.py, start.sh, selftest.sh
-mcp/      simready-mcp.mjs            the 17 tools
+mcp/      simready-mcp.mjs            the 18 tools
 plugin/   plugin.json + skills/simready-env-agent/SKILL.md
 lab/      simready_import.py          SimReady package → local files + robot description
           simready_tasks.py           environment request → Isaac Lab task

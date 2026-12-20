@@ -127,4 +127,8 @@ If the user only asked to set up the environment, stop after step 2 and offer st
   STOPPED = standing still). Use the picture to describe the robots and to check that
   none is lying on the floor, but only if you can actually see it. Never describe a picture
   you were not shown.
+- If the user asks whether an asset is valid, SimReady-compliant or "passes the spec": call
+  `validate_asset` with its name. Report each profile and version as passed or not, and list
+  the blocking requirement ids. Say it is a static check of the file by NVIDIA's validator,
+  separate from `test_scene`. Do not call it unless asked.
 - Each asset keeps its maker's licence. State it once so the user can credit them.

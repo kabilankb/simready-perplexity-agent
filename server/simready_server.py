@@ -176,6 +176,69 @@ def search(query, limit=5, file_name=None):
     return out
 
 
+def _validator():
+    """NVIDIA's simready-validate CLI (github.com/NVIDIA/simready-foundation), if installed."""
+    cands = [os.environ.get("SIMREADY_VALIDATE"), "~/simready-foundation/.venv/bin/simready-validate",
+             "~/projects/isaac-sim/simready-foundation/.venv/bin/simready-validate"]
+    return next((p for p in (Path(c).expanduser() for c in cands if c) if p.exists()), None)
+
+
+# The profile each kind of asset is checked against. "baseline" is the version the catalogue's
+# assets were published for; "latest" is the newest, stricter one, reported for information.
+VALIDATE_PROFILES = {"prop": [("Robotics-Prop", "4.0.0", "baseline"), ("Robotics-Prop", None, "latest")],
+                     "robot": [("Robot-Body", None, "latest")]}
+
+
+def validate_asset(name):
+    """Check an imported asset against NVIDIA's SimReady profiles."""
+    a = next((r for r in robots() if r["name"].lower() == str(name or "").lower()), None)
+    if a is None:
+        w = _norm(name or "")
+        a = next((r for r in robots() if w and w in _norm(r["name"])), None)
+    if a is None:
+        raise Refused(f"'{name}' is not imported; imported: {[r['name'] for r in robots()]}")
+    cli = _validator()
+    if cli is None:
+        raise Refused("the SimReady validator is not installed on this machine. Install it with: "
+                      "uv venv ~/simready-foundation/.venv --python 3.12 && uv pip install --python "
+                      "~/simready-foundation/.venv/bin/python simready-validate simready-foundation-tier-core usd-core")
+    # Assets are stored here as "<folder>@<revision>". The specification's folder-naming rule
+    # (NP.003) would fail on that "@", which is this tool's doing and not the asset's, so the
+    # file is checked through a link that carries the asset's original folder name.
+    import tempfile
+    usd, tmp = Path(a["usd_path"]), None
+    root = next((p for p in usd.parents if "@" in p.name), None)
+    if root is not None:
+        tmp = tempfile.TemporaryDirectory(prefix="simready-validate-")
+        link = Path(tmp.name) / root.name.split("@")[0]
+        link.symlink_to(root, target_is_directory=True)
+        usd = link / usd.relative_to(root)
+    results = []
+    for profile, version, role in VALIDATE_PROFILES["robot" if a.get("kind") == "robot" else "prop"]:
+        cmd = [str(cli), "--profile", profile] + (["--version", version] if version else []) + [str(usd)]
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        lines = (r.stdout + r.stderr).splitlines()
+        head = next((l for l in lines if "[PASSED]" in l or "[FAILED]" in l), None)
+        if head is None:
+            results.append({"profile": profile, "version": version, "role": role,
+                            "error": " ".join(lines[-2:])[-300:] or "the validator printed nothing"})
+            continue
+        blocking = sorted({q for l in lines if "(blocking)" in l for q in re.findall(r"'([^']+)'", l)})
+        m = re.search(r"\] (\S+) v(\S+)", head)
+        results.append({"profile": m.group(1) if m else profile, "version": m.group(2) if m else version, "role": role,
+                        "passed": "[PASSED]" in head, "blocking_requirements": blocking,
+                        "optional_notes": sum(1 for l in lines if "nonblocking" in l)})
+    if tmp is not None:
+        tmp.cleanup()
+    base = next((x for x in results if x.get("role") == "baseline"), results[0])
+    return {"asset": a["name"], "kind": a.get("kind"), "validator": "simready-validate (NVIDIA SimReady Foundation)",
+            "results": results,
+            "summary": (f"{a['name']} " + ("passes" if base.get("passed") else "does not pass")
+                        + f" {base.get('profile')} v{base.get('version')}"),
+            "note": "This is a static check of the USD file against NVIDIA's specification. It is separate from "
+                    "test_scene, which runs the physics. An asset can fail the newest profile and still simulate."}
+
+
 def import_asset(url, max_mb=600):
     if not LAB_PYTHON.exists():
         raise Refused(f"Isaac Lab python not found at {LAB_PYTHON}; set SIMREADY_LAB_DIR or SIMREADY_LAB_PYTHON")
@@ -754,6 +817,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/assets":
                 self._send(200, {"imported": [{k: r.get(k) for k in ("name", "kind", "trainable", "robot_type", "license",
                                                "owner", "megabytes", "mass", "joints")} for r in robots()]})
+            elif path == "/assets/validate":
+                self._send(200, validate_asset(q.get("name")))
             elif path == "/envs":
                 self._send(200, {"environments": [dict(e, algorithm="PPO (RSL-RL)", configuration=default_preset(e),
                                                        isaac_lab=LAB_PYTHON.exists()) for e in
