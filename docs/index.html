@@ -58,7 +58,7 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <p class="eyebrow">SimReady Perplexity Agent · Build with Perplexity</p>
 <h1>One prompt builds a robot training environment.</h1>
 <p class="lede">Tell Perplexity Portable Computer which robot you want and where it should walk. The agent finds it on NVIDIA SimReady Central, imports it, builds the environment you described, picks a training configuration by measuring the options, and trains it. It runs on two Dell systems: a Pro Max 16 Plus laptop with PPLX 27B, and a Pro Max with GB10 with Qwen 27B. On each, the local model and the training share one machine.</p>
-<div class="btns"><a class="p" href="https://github.com/kabilankb/simready-perplexity-agent">View the code</a><a class="s" href="#chat">Watch it run</a><a class="s" href="#prompt">The prompt</a><a class="s" href="#scene">Build a scene</a><a class="s" href="#gb10">On the GB10</a><a class="s" href="#results">Results</a><a class="s" href="#setup">Set it up</a></div>
+<div class="btns"><a class="p" href="https://github.com/kabilankb/simready-perplexity-agent">View the code</a><a class="s" href="#overview">48-second video</a><a class="s" href="#chat">Watch it run</a><a class="s" href="#prompt">The prompt</a><a class="s" href="#scene">Build a scene</a><a class="s" href="#gb10">On the GB10</a><a class="s" href="#results">Results</a><a class="s" href="#setup">Set it up</a></div>
 <div class="stats">
 <div class="stat"><b>1 sentence</b><span>from a robot's name to a trained walking policy</span></div>
 <div class="stat"><b>28 s</b><span>to find, download and set up a 75 MB robot it had never seen</span></div>
@@ -66,6 +66,12 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <div class="stat"><b>0</b><span>hand-written robot configs</span></div>
 </div>
 </div></header>
+
+<section id="overview"><div class="wrap">
+<h2>The project in 48 seconds</h2>
+<p class="sub">From a question in the chat to a tested scene, a validated asset and a walking robot. No sound.</p>
+<figure><video controls muted playsinline preload="metadata" poster="media/overview-poster.jpg"><source src="media/overview.mp4" type="video/mp4"></video><figcaption>Steps 1 and 2 use the GB10 chat recording below, sped up; it was made before the switch to Qwen 27B. Steps 3 and 4 show scenes built on the GB10 with Qwen 27B. The walking clip was recorded on the laptop.</figcaption></figure>
+</div></section>
 
 <section id="chat"><div class="wrap">
 <h2>Watch it run in the Perplexity chat on the GB10</h2>

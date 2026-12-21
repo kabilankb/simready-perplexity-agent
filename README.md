@@ -12,6 +12,8 @@
 
 ## Watch it run in the Perplexity chat on the GB10
 
+**The project in 48 seconds:** [watch on the project page](https://kabilankb.github.io/simready-perplexity-agent/#overview) or open [`docs/media/overview.mp4`](docs/media/overview.mp4).
+
 A screen recording of Perplexity Portable Computer on the Dell Pro Max with GB10, working locally. It was recorded before the project switched to Qwen 27B on the GB10, so the model label in the recording shows the earlier model: [watch on the project page](https://kabilankb.github.io/simready-perplexity-agent/#chat) or open [`docs/media/gb10-chat.mp4`](docs/media/gb10-chat.mp4).
 
 [![Perplexity chat on the GB10: the scene test passed with all four checks](docs/media/gb10-chat-poster.jpg)](https://kabilankb.github.io/simready-perplexity-agent/#chat)
