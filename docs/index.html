@@ -69,7 +69,7 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 
 <section id="chat"><div class="wrap">
 <h2>Watch it run in the Perplexity chat on the GB10</h2>
-<p class="sub">A screen recording of Perplexity Portable Computer on the Dell Pro Max with GB10, working locally. The only edit is trimming the end. It was recorded before the project switched to Qwen 27B on the GB10, so the model label in the recording shows the earlier model.</p>
+<p class="sub">A screen recording of Perplexity Portable Computer on the Dell Pro Max with GB10, working locally. The only edit is trimming the end. It was recorded before the project switched to Qwen 27B on the GB10, so the model label in the recording shows the earlier model. Every GB10 number on this page was measured again with Qwen 27B loaded.</p>
 <figure><video controls muted playsinline preload="metadata" poster="media/gb10-chat-poster.jpg"><source src="media/gb10-chat.mp4" type="video/mp4"></video><figcaption>Two requests in the chat. <b>Search SimReady Central for robot arms</b> calls <code>search_assets</code> and lists nine arms with maker and joint count in 18 seconds. <b>Put so101_new_calib and screw driver and test it</b> calls <code>build_scene</code> then <code>test_scene</code>, and reports PASS with all four checks in 46 seconds. The panel shows "You're working locally" throughout.</figcaption></figure>
 </div></section>
 
@@ -126,6 +126,7 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <tr><td>Lite3, X30 quadrupeds</td><td>Robot-Body 4.0.0</td><td>not passed: RV.004, and for the Lite3 three rigid-body rules</td></tr>
 <tr><td>All three props</td><td>Robotics-Prop 5.0.0 (newest)</td><td>not passed: the new forward-axis rule (AF.001)</td></tr>
 </table>
+<p><b>Asked in plain English.</b> Given "Is the UR10e a valid SimReady asset?", Qwen 27B on the GB10 made one <code>validate_asset</code> call and answered in 18 seconds: passed Robot-Body 4.0.0, no blocking requirements, and it added on its own that this is a file check, separate from the physics test.</p>
 <p style="color:var(--mute);font-size:15px;margin-top:10px">The assets that did not pass still loaded and simulated in the tests above: the validator checks the file against the written specification, not whether it runs.</p>
 <h3>What the first chat runs exposed, and what changed</h3>
 <div class="grid2">
@@ -193,7 +194,7 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <rect x="14" y="110" width="104" height="64" rx="10" class="box"/><text x="66" y="138" text-anchor="middle" class="bt">You</text><text x="66" y="157" text-anchor="middle" class="bs">one sentence</text>
 <rect x="170" y="60" width="180" height="74" rx="10" class="boxm"/><text x="260" y="90" text-anchor="middle" class="bt">Perplexity Portable</text><text x="260" y="109" text-anchor="middle" class="bt">Computer</text><text x="260" y="126" text-anchor="middle" class="bs">harness · Local mode</text>
 <rect x="170" y="176" width="180" height="74" rx="10" class="boxm"/><text x="260" y="206" text-anchor="middle" class="bt">PPLX 27B</text><text x="260" y="225" text-anchor="middle" class="bs">llama.cpp · 127.0.0.1</text><text x="260" y="241" text-anchor="middle" class="bs">reads images</text>
-<rect x="380" y="60" width="160" height="74" rx="10" class="box"/><text x="460" y="90" text-anchor="middle" class="bt">simready MCP</text><text x="460" y="109" text-anchor="middle" class="bs">17 tools · stdio</text><text x="460" y="126" text-anchor="middle" class="bs">+ skill</text>
+<rect x="380" y="60" width="160" height="74" rx="10" class="box"/><text x="460" y="90" text-anchor="middle" class="bt">simready MCP</text><text x="460" y="109" text-anchor="middle" class="bs">18 tools · stdio</text><text x="460" y="126" text-anchor="middle" class="bs">+ skill</text>
 <rect x="566" y="60" width="160" height="74" rx="10" class="box"/><text x="646" y="90" text-anchor="middle" class="bt">Local server</text><text x="646" y="109" text-anchor="middle" class="bs">import · env specs</text><text x="646" y="126" text-anchor="middle" class="bs">trials · one GPU job</text>
 <rect x="380" y="176" width="346" height="74" rx="10" class="box"/><text x="553" y="206" text-anchor="middle" class="bt">Isaac Lab 3 + Newton + RSL-RL</text><text x="553" y="225" text-anchor="middle" class="bs">generated task · 4,096 robots · checkpoints · video</text>
 <rect x="772" y="60" width="174" height="74" rx="10" class="box"/><text x="859" y="88" text-anchor="middle" class="bt">SimReady Central</text><text x="859" y="107" text-anchor="middle" class="bs">search · manifests</text><text x="859" y="124" text-anchor="middle" class="bs">Hugging Face downloads</text>
@@ -206,7 +207,17 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <div class="card"><h3>Build the task, do not write it</h3><p>Each request becomes an Isaac Lab task made from the stock velocity-tracking environment with the robot, its body names, the terrain, the speed and the pushes swapped in.</p></div>
 <div class="card"><h3>Measure, then choose</h3><p>The trials train each configuration briefly on the real environment. If none of them learns, the report says the result is inconclusive.</p></div>
 </div>
-<p style="margin-top:18px"><b>What goes online:</b> <code>setup_env</code>, <code>search_assets</code> and <code>import_asset</code> contact NVIDIA's SimReady Central search service and download from Hugging Face. They send your search words and nothing else. Training, trials, evaluation and watching are local, and no cloud model is called at any point.</p>
+<h3 style="margin-top:26px">What runs where</h3>
+<table>
+<tr><th>Part</th><th>Where it runs</th></tr>
+<tr><td>Harness</td><td>Perplexity Portable Computer in Local mode, on the Dell system</td></tr>
+<tr><td>Model</td><td>PPLX 27B on the laptop; Qwen 27B (Perplexity's Qwen 3.8 27B build) on the GB10. One model at a time, on the same machine as the simulator</td></tr>
+<tr><td>Simulation, training, trials, scene tests, validator</td><td>Local, on the same GPU or unified memory</td></tr>
+<tr><td>Asset search and download</td><td>Off-device: NVIDIA SimReady Central and Hugging Face. Only the search words are sent</td></tr>
+<tr><td>Cloud models</td><td>None called</td></tr>
+<tr><td>Licence</td><td>Apache 2.0</td></tr>
+</table>
+<p style="margin-top:18px"><b>What goes online:</b> <code>setup_env</code>, <code>build_scene</code>, <code>search_assets</code> and <code>import_asset</code> contact NVIDIA's SimReady Central search service and download from Hugging Face. They send your search words and nothing else. Training, trials, evaluation and watching are local, and no cloud model is called at any point.</p>
 </div></section>
 
 <section id="gb10"><div class="wrap">
@@ -295,7 +306,7 @@ Arguments:  /home/YOU/simready-perplexity-agent/mcp/simready-mcp.mjs</code></pre
 <li><b>Scenes tested:</b> an arm on a table with a tool, and a quadruped beside the same table. Humanoids and grippers are untested in scenes.</li>
 <li><b>Two robots tested.</b> Lite3 trained to a walking policy. X30 builds and trains but was not trained to completion.</li>
 <li><b>Rough terrain builds and runs, but no policy has been trained on it to completion.</b></li>
-<li><b>Partly shown in the chat.</b> Search and scene build-and-test are recorded in the Perplexity chat on the GB10. The training flow, and the fixes listed above, were run by calling the same MCP tools directly and have not been recorded in the chat.</li>
+<li><b>Partly shown in the chat.</b> Search and scene build-and-test are recorded in the Perplexity chat on the GB10. The training flow, the fixes listed above and the validator were run by calling the same MCP tools directly, or by giving Qwen 27B the same skill and tools outside the chat window, and have not been recorded in the chat.</li>
 <li><b>The local model does not always see the picture.</b> The picture reading was measured with PPLX 27B on the laptop and with Qwen 27B on the GB10, both called directly. Whether the Perplexity chat passes a tool's picture to the model has not been confirmed.</li>
 <li><b>The gains are a starting point</b> worked out from the robot's mass, not the maker's controller gains.</li>
 <li><b>One algorithm.</b> The trials compare three PPO configurations, not different algorithms.</li>

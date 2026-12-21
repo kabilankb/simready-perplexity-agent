@@ -87,6 +87,8 @@ The agent can also ask NVIDIA's own validator, `simready-validate` from [SimRead
 | Lite3, X30 quadrupeds | Robot-Body 4.0.0 | not passed: RV.004, and for the Lite3 three rigid-body rules |
 | All three props | Robotics-Prop 5.0.0 (newest) | not passed: the new forward-axis rule (AF.001) |
 
+Asked in plain English ("Is the UR10e a valid SimReady asset?"), Qwen 27B on the GB10 made one `validate_asset` call and answered in 18 seconds: passed Robot-Body 4.0.0, no blocking requirements.
+
 The assets that did not pass still loaded and simulated in the tests above: the validator checks the file against the written specification, not whether it runs. The validator is optional: install it with `uv venv ~/simready-foundation/.venv --python 3.12 && uv pip install --python ~/simready-foundation/.venv/bin/python simready-validate simready-foundation-tier-core usd-core`.
 
 What the first chat runs exposed, and what changed:
@@ -159,7 +161,7 @@ You ──► Perplexity Portable Computer ──► simready MCP server ──�
 
 Nothing here is specific to one robot. The two robots tested store their bodies at different depths in the USD, and the same code handled both after it was taught to follow the asset's own structure.
 
-**What goes online:** `setup_env`, `search_assets` and `import_asset` contact NVIDIA's SimReady Central search service and download from Hugging Face. They send your search words and nothing else. Training, trials, evaluation and watching are local, and no cloud model is called at any point.
+**What goes online:** `setup_env`, `build_scene`, `search_assets` and `import_asset` contact NVIDIA's SimReady Central search service and download from Hugging Face. They send your search words and nothing else. Training, trials, evaluation and watching are local, and no cloud model is called at any point.
 
 ## On the Dell Pro Max with GB10, with Qwen 27B
 
