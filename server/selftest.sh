@@ -22,9 +22,25 @@ OUT="$( (printf '%s\n' "$REQ"; sleep 2) | SIMREADY_PORT="$PORT" node "$ROOT/mcp/
 fail=0
 check() { if grep -q "$2" <<<"$OUT"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
 check "MCP handshake"                    '"serverInfo":{"name":"simready"'
-check "18 tools listed"                  '"name":"build_scene"'
+NTOOLS="$(grep -o '"inputSchema"' <<<"$OUT" | wc -l)"
+if [[ "$NTOOLS" == 18 ]]; then echo "PASS  18 tools listed"; else echo "FAIL  expected 18 tools, got $NTOOLS"; fail=1; fi
 check "setup_env is offered"             '"name":"setup_env"'
 check "server status"                    'running'
 check "environment list (empty at first)" 'environments'
 check "unknown environment is refused"   'unknown environment'
+
+# The server must refuse what a web page, another host name or a stray client could send.
+code() { curl -s -o /dev/null -w '%{http_code}' -m 5 "$@"; }
+body() { curl -s -m 5 "$@"; }
+B="http://127.0.0.1:$PORT"; J='Content-Type: application/json'
+expect() { if [[ "$2" == "$3" ]]; then echo "PASS  $1"; else echo "FAIL  $1 (got $3, want $2)"; fail=1; fi; }
+expect "request from a web page refused"      403 "$(code -H 'Origin: http://example.com' "$B/status")"
+expect "request naming another host refused"  403 "$(code -H 'Host: example.com' "$B/status")"
+expect "non-JSON POST refused"                415 "$(code -X POST -H 'Content-Type: text/plain' -d '{}' "$B/stop")"
+expect "import from another site refused"     409 "$(code -X POST -H "$J" -d '{"url":"https://example.com/datasets/a/b/blob/main/x.usd"}' "$B/assets/import")"
+expect "import of a local file refused"       409 "$(code -X POST -H "$J" -d '{"url":"file:///etc/passwd"}' "$B/assets/import")"
+if ss -ltn 2>/dev/null | grep -q "0.0.0.0:$PORT"; then echo "FAIL  listening on all interfaces"; fail=1; else echo "PASS  listening on 127.0.0.1 only"; fi
+# The importer must keep every downloaded file inside the asset folder.
+if python3 "$HERE/test_import_paths.py"; then echo "PASS  downloads are confined to the asset folder"; else echo "FAIL  download confinement"; fail=1; fi
+
 [[ $fail == 0 ]] && echo "All checks passed." || { cat "$TMP/server.log"; exit 1; }

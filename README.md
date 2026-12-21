@@ -270,6 +270,17 @@ For a scene:
 Put the SO-101 arm on a stainless table with a torx screwdriver, and test it.
 ```
 
+## Security
+
+The local server has no login, so it is built to be reachable only from this machine and only by the MCP server:
+
+- It listens on `127.0.0.1` by default. Setting `SIMREADY_HOST` to anything else prints a warning.
+- It refuses any request that carries an `Origin` header or names another host, so a web page open in your browser cannot drive it, and it accepts only JSON.
+- Assets are imported only from `huggingface.co/datasets` pages. Every file a package lists must belong to that package and must land inside the asset folder; a package that points anywhere else is refused.
+- A checkpoint must be a model file inside the Isaac Lab logs folder.
+
+`server/selftest.sh` checks these on every push, including an offline test that feeds the importer packages pointing outside its folder.
+
 ## Limits
 
 - **Training is for four-legged robots only.** Any robot can go in a scene, but only quadrupeds get a training environment.
@@ -287,7 +298,7 @@ Put the SO-101 arm on a stainless table with a torx screwdriver, and test it.
 ## Repository layout
 
 ```
-server/   simready_server.py, start.sh, selftest.sh
+server/   simready_server.py, start.sh, selftest.sh, test_import_paths.py
 mcp/      simready-mcp.mjs            the 18 tools
 plugin/   plugin.json + skills/simready-env-agent/SKILL.md
 lab/      simready_import.py          SimReady package → local files + robot description

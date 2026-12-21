@@ -51,6 +51,12 @@ RESULTS_DIR = Path(os.environ.get("SIMREADY_RESULTS", "~/simready-results")).exp
 SERVICE = os.environ.get("SIMREADY_SERVICE", "https://nvidia-simready-central.hf.space")
 HOST = os.environ.get("SIMREADY_HOST", "127.0.0.1")
 PORT = int(os.environ.get("SIMREADY_PORT", "5571"))
+# Host headers this server answers to. Anything else is a request aimed at another name
+# that resolved here (DNS rebinding) and is refused.
+LOCAL_NAMES = {"127.0.0.1", "localhost", "[::1]", HOST}
+# Assets are only ever imported from Hugging Face dataset pages, which is where SimReady
+# Central lists them.
+ASSET_URL = re.compile(r"^https://huggingface\.co/datasets/[\w.-]+/[\w.-]+/(blob|resolve|tree)/[\w./%@+-]+$")
 
 
 def _find_isaac_lab():
@@ -240,6 +246,13 @@ def validate_asset(name):
 
 
 def import_asset(url, max_mb=600):
+    url = str(url)
+    if not ASSET_URL.match(url) or ".." in url:
+        raise Refused("that is not a SimReady asset link: it must be a huggingface.co/datasets/... page from search_assets")
+    try:
+        max_mb = min(max(float(max_mb), 1.0), 5000.0)
+    except (TypeError, ValueError):
+        max_mb = 600
     if not LAB_PYTHON.exists():
         raise Refused(f"Isaac Lab python not found at {LAB_PYTHON}; set SIMREADY_LAB_DIR or SIMREADY_LAB_PYTHON")
     r = subprocess.run([str(LAB_PYTHON), str(LAB / "simready_import.py"), url, "--assets-dir", str(ASSETS_DIR),
@@ -733,8 +746,12 @@ def checkpoints(env_id):
 
 
 def resolve_checkpoint(env_id, requested):
-    if requested and requested != "best":
-        return requested
+    if requested and requested != "best":       # only a trained model inside the Isaac Lab logs folder
+        logs = (LAB_DIR / "logs").resolve()
+        p = Path(str(requested)).expanduser().resolve()
+        if p.suffix != ".pt" or logs not in p.parents or not p.is_file():
+            raise Refused(f"checkpoint must be 'best' or a .pt file under {logs} (see list_runs)")
+        return str(p)
     runs = checkpoints(env_id)
     if not runs:
         raise Refused(f"{env_id} has no trained checkpoint yet; train it first")
@@ -788,12 +805,24 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _local_only(self):
+        """Refuse anything a browser could send on a web page's behalf. The MCP server sends
+        no Origin header and names 127.0.0.1; a page cannot do either."""
+        host = self.headers.get("Host") or ""
+        host = host[:host.index("]") + 1] if host.startswith("[") else host.split(":")[0]
+        if self.headers.get("Origin") or host not in LOCAL_NAMES:
+            self._send(403, {"error": "this server only answers local, non-browser requests"})
+            return False
+        return True
+
     def _guard(self):
         if busy():
             what = f"algorithm trials for {TRIALS.get('env')}" if TRIALS.get("status") == "running" else f"{job['kind']} of {job['label']}"
             raise Refused(f"the GPU is busy with {what}; wait for it or stop it first")
 
     def do_GET(self):
+        if not self._local_only():
+            return
         path, _, qs = self.path.partition("?")
         q = {k: unquote_plus(v) for k, v in (p.split("=", 1) for p in qs.split("&") if "=" in p)}
         try:
@@ -851,9 +880,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send(502, {"error": f"{type(e).__name__}: {e}"})
 
     def do_POST(self):
+        if not self._local_only():
+            return
+        if "application/json" not in (self.headers.get("Content-Type") or "").lower():
+            return self._send(415, {"error": "send application/json"})
         try:
-            n = int(self.headers.get("Content-Length", 0))
+            n = int(self.headers.get("Content-Length", 0) or 0)
+            if n > 1_000_000:
+                return self._send(400, {"error": "request body too large"})
             b = json.loads(self.rfile.read(n)) if n else {}
+            if not isinstance(b, dict):
+                return self._send(400, {"error": "the request body must be a JSON object"})
             p = self.path
             if p == "/stop":
                 return self._send(200, stop_job())
@@ -891,6 +928,8 @@ def main():
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
     print(f"SimReady agent server on {HOST}:{PORT}")
+    if HOST not in ("127.0.0.1", "localhost", "::1"):
+        print("  WARNING: listening beyond this machine. There is no login on this server.")
     print(f"  Isaac Lab: {LAB_DIR}  python: {LAB_PYTHON}  ({'found' if LAB_PYTHON.exists() else 'NOT FOUND'})")
     print(f"  assets: {ASSETS_DIR}  ({len(robots())} robots, {len(envs())} environments)")
     try:

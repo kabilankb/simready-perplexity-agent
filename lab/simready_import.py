@@ -31,18 +31,39 @@ def fetch_json(url, timeout=120):
         return json.load(r)
 
 
+HF = "https://huggingface.co/datasets/"
+_SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+
+def _inside(base, path):
+    """path, resolved, if it stays inside base; otherwise stop. The manifest comes from a
+    remote service, so no name in it is allowed to place a file outside the asset folder."""
+    base, p = Path(base).resolve(), Path(path).resolve()
+    if base != p and base not in p.parents:
+        raise SystemExit(json.dumps({"error": f"refused: the package lists a path outside its own folder ({path})"}))
+    return p
+
+
 def download(asset_url, assets_dir, max_mb):
+    if not asset_url.startswith(HF):
+        raise SystemExit(json.dumps({"error": "refused: assets are only imported from huggingface.co/datasets pages"}))
     man = fetch_json(f"{SERVICE}/download/asset?manifest_only=true&asset_url={urllib.parse.quote(asset_url, safe='')}")
     if man["total_size"] > max_mb * 1e6:
         raise SystemExit(json.dumps({"error": f"package is {man['total_size'] / 1e6:.0f} MB, over the {max_mb} MB limit",
                                      "fix": "pass a higher max_mb to import it anyway"}))
-    m = re.search(r"/datasets/([^/]+)/([^/]+)/tree/([0-9a-f]{7,40})/(.*?)/?$", man["package_root"])
+    m = re.search(r"^https://huggingface\.co/datasets/([^/]+)/([^/]+)/tree/([0-9a-f]{7,40})/(.*?)/?$", str(man.get("package_root", "")))
+    if not m:
+        raise SystemExit(json.dumps({"error": "refused: the package is not a pinned Hugging Face dataset folder"}))
     owner, dataset, rev, pkg = m.group(1), m.group(2), m.group(3), m.group(4)
-    dest = Path(assets_dir) / owner / f"{Path(pkg).name}@{rev[:8]}"
-    root_blob = man["package_root"].replace("/tree/", "/blob/")
+    if not (_SAFE_NAME.match(owner) and _SAFE_NAME.match(dataset) and _SAFE_NAME.match(Path(pkg).name)):
+        raise SystemExit(json.dumps({"error": "refused: unexpected characters in the package name"}))
+    dest = _inside(assets_dir, Path(assets_dir) / owner / f"{Path(pkg).name}@{rev[:8]}")
+    root_blob = man["package_root"].replace("/tree/", "/blob/").rstrip("/")
     for f in man["files"]:
-        rel = urllib.parse.unquote(f["url"][len(root_blob):])
-        out = dest / rel
+        if not str(f["url"]).startswith(root_blob + "/"):      # every file must belong to this package
+            raise SystemExit(json.dumps({"error": f"refused: the package lists a file from somewhere else ({f['url']})"}))
+        rel = urllib.parse.unquote(f["url"][len(root_blob) + 1:])
+        out = _inside(dest, dest / rel)
         out.parent.mkdir(parents=True, exist_ok=True)
         if not (out.exists() and out.stat().st_size == f["size"]):
             urllib.request.urlretrieve(f["url"].replace("/blob/", "/resolve/"), out)
@@ -53,7 +74,7 @@ def download(asset_url, assets_dir, max_mb):
     if pj.exists():
         lic = json.loads(pj.read_text()).get("license")
     return {"owner": owner, "dataset": dataset, "revision": rev, "package": pkg, "dir": str(dest),
-            "root_usd": str(dest / man["root_path"]), "files": len(man["files"]),
+            "root_usd": str(_inside(dest, dest / man["root_path"])), "files": len(man["files"]),
             "megabytes": round(man["total_size"] / 1e6, 1), "license": lic,
             "source_url": asset_url}
 
