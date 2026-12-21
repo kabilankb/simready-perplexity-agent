@@ -304,6 +304,17 @@ Arguments:  /home/YOU/simready-perplexity-agent/mcp/simready-mcp.mjs</code></pre
 </ol>
 </div></section>
 
+<section id="security"><div class="wrap">
+<h2>Built to stay on this machine</h2>
+<p class="sub">The local server has no login, so it is made reachable only from this computer and only by the MCP server.</p>
+<div class="grid3">
+<div class="card"><h3>Local only</h3><p>It listens on 127.0.0.1. A request that comes from a web page, or that names another host, is refused, and only JSON is accepted.</p></div>
+<div class="card"><h3>Downloads stay in their folder</h3><p>Assets are imported only from Hugging Face dataset pages. Every file a package lists must belong to that package and land inside the asset folder; anything else is refused.</p></div>
+<div class="card"><h3>Checkpoints stay in the logs</h3><p>A checkpoint must be a model file inside the Isaac Lab logs folder, so a request cannot point the trainer at another file.</p></div>
+</div>
+<p style="color:var(--mute);font-size:15px;margin-top:14px">The self-test checks these on every push, including seven fake packages that point outside the asset folder or at another site. All seven are refused.</p>
+</div></section>
+
 <section><div class="wrap">
 <h2>Limits</h2>
 <ul>
