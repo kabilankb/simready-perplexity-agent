@@ -77,6 +77,19 @@ The whole test took 21 seconds. Any robot can go in a scene: arms, grippers, hum
 
 **One request now does all three.** Since that recording, `build_scene` builds the scene, tests it and, when the test passes, opens the live 3D viewer in the browser by itself. Measured with Qwen 27B on the GB10: one tool call, 31 seconds from request to a tested scene with the viewer running.
 
+### It reads the whole request
+
+The agent takes the robot, every object with its count and describing words, the surface and where the robot goes out of one sentence, and decides which SimReady asset each word means before anything is downloaded:
+
+- **Counts:** "two torx screwdrivers" or "3 apples" places that many.
+- **The right table:** the catalogue gives each asset's size before download, so a table or bench for an arm is chosen at working height (0.6 to 1.1 m). "wooden table" picks a 0.76 m wood table over a 0.44 m coffee table.
+- **Says how sure it is:** every item comes back as already imported, exact, likely or guess, with up to three alternatives. A named model is never swapped for another: "Unitree G1" is refused with the closest robots, because SimReady Central does not list it.
+- **Asks when unsure:** `plan_scene` shows the choices without downloading anything. For "a robot arm and some kitchen stuff" it flags "kitchen stuff" as a guess and asks which of four items you mean.
+- **Follow-ups change the scene:** "now replace the screwdrivers with a cardboard box" keeps the robot and table, removes the screwdrivers and adds the box, as a new scene id.
+- **Objects stay off the robot:** when an arm's default pose lies along the table, small objects go in a lane beside it, and anything that does not fit goes on the floor, with the reason in `steps`.
+
+Tested with Qwen 27B on the GB10, driven directly with the skill and the real tools: the first two requests took one `build_scene` call each and passed the scene test (74 s and 57 s), and the third took one `plan_scene` call (26 s) and stopped to ask. `server/test_scene_words.py` checks the matching offline. Not yet recorded in the Perplexity chat.
+
 ### Checked against NVIDIA's SimReady specification
 
 The agent can also ask NVIDIA's own validator, `simready-validate` from [SimReady Foundation](https://github.com/NVIDIA/simready-foundation), whether an imported asset meets the specification (`validate_asset`). This is a static check of the USD file, separate from the physics test.
@@ -149,7 +162,7 @@ The algorithm is PPO from RSL-RL in every case: it is what Isaac Lab ships for t
 
 ```
 You ──► Perplexity Portable Computer ──► simready MCP server ──► local server ──► Isaac Lab 3
-        (harness, Local mode)            (18 tools, stdio)       127.0.0.1:5571   Newton + RSL-RL
+        (harness, Local mode)            (19 tools, stdio)       127.0.0.1:5571   Newton + RSL-RL
               ▲                          + skill                      │
               ▼                                                       ▼ only for search and import
           PPLX 27B (same GPU)                              NVIDIA SimReady Central · Hugging Face
@@ -158,12 +171,12 @@ You ──► Perplexity Portable Computer ──► simready MCP server ──�
 - **`lab/simready_import.py`** downloads a package through SimReady Central's manifest and reads the robot from the USD with OpenUSD: bodies, joints, limits, drive limits, mass, feet and root body. It derives a standing pose from the joint limits: a knee is a joint whose range excludes zero, and the thigh is set to half the knee angle so the foot sits under the hip.
 - **`lab/simready_tasks.py`** turns each environment request into an Isaac Lab task. It starts from Isaac Lab's stock velocity-tracking environment and swaps in the robot, its body names, the terrain, the speed range and the pushes.
 - **`server/simready_server.py`** is a standard-library Python server: search, import, environment specs, the trials, one GPU job at a time, log parsing and checkpoints.
-- **`mcp/simready-mcp.mjs`** exposes 18 tools to Perplexity. Environment ids are offered as a fixed list.
+- **`mcp/simready-mcp.mjs`** exposes 19 tools to Perplexity. Environment ids are offered as a fixed list.
 - **`plugin/`** holds the skill that turns one request into the six steps.
 
 Nothing here is specific to one robot. The two robots tested store their bodies at different depths in the USD, and the same code handled both after it was taught to follow the asset's own structure.
 
-**What goes online:** `setup_env`, `build_scene`, `search_assets` and `import_asset` contact NVIDIA's SimReady Central search service and download from Hugging Face. They send your search words and nothing else. Training, trials, evaluation and watching are local, and no cloud model is called at any point.
+**What goes online:** `setup_env`, `build_scene`, `plan_scene`, `search_assets` and `import_asset` contact NVIDIA's SimReady Central search service and download from Hugging Face. They send your search words and nothing else; `plan_scene` only searches and downloads nothing. Training, trials, evaluation and watching are local, and no cloud model is called at any point.
 
 ## On the Dell Pro Max with GB10, with Qwen 27B
 
@@ -299,7 +312,7 @@ The local server has no login, so it is built to be reachable only from this mac
 
 ```
 server/   simready_server.py, start.sh, selftest.sh, test_import_paths.py
-mcp/      simready-mcp.mjs            the 18 tools
+mcp/      simready-mcp.mjs            the 19 tools
 plugin/   plugin.json + skills/simready-env-agent/SKILL.md
 lab/      simready_import.py          SimReady package → local files + robot description
           simready_tasks.py           environment request → Isaac Lab task

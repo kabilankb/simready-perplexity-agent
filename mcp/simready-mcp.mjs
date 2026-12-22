@@ -70,12 +70,21 @@ async function buildTools(){
       inputSchema:{ type:"object", properties:{ log:{ type:"string", description:"log name; omit for the latest run" } } } },
     { name:"watch_policy", description:"LOOK at the trained robot: records it and returns a motion-trail PICTURE (a robot that walked appears as a row of copies, one that stood still appears once) with a measured motion verdict. About a minute; needs a free GPU.",
       inputSchema:{ type:"object", properties:{ env, checkpoint:{ type:"string", description:"'best' (default) or a path" } }, required:["env"] } },
-    { name:"build_scene", description:"Build a simulation scene from ANY robot and ANY props: finds each one (already imported, or on NVIDIA SimReady Central, ONLINE), imports it, and lays them out: furniture on the floor, small objects on top of it, the robot beside it or on it. Works for arms, humanoids, quadrupeds and grippers. Then, by itself, it TESTS the scene (PASS or FAIL with each check and a picture) and, if it passed, OPENS the live 3D viewer in the browser. One call does all three; about a minute; needs a free GPU. Returns the scene id, where everything was placed, the test and the viewer link.",
+    { name:"plan_scene", description:"Work out WITHOUT downloading anything which SimReady asset each part of a scene request would become (ONLINE search): for the robot and every object, the asset chosen, its size in metres, maker and licence, how sure the match is (imported, exact, likely, guess) and up to three alternatives. A table or bench for an arm is chosen at working height. Use it when a word is vague, when the user wants to see the choices first, or before a scene with many objects.",
       inputSchema:{ type:"object", properties:{
-        robot:{ type:"string", description:"the robot's name or search words, e.g. 'SO-101', 'Lite3', 'Fanuc arm'" },
-        props:{ type:"array", items:{ type:"string" }, description:"objects to add, by name or search words, e.g. ['stainless table', 'torx screwdriver']" },
+        robot:{ type:"string", description:"the robot's name or the user's words for it" },
+        props:{ type:"array", items:{ type:"string" }, description:"one entry per kind of object, in the user's words; a count may lead, e.g. ['wooden table', '3 apples', 'mug']" },
+        robot_on_furniture:{ type:"boolean" },
+        pins:{ type:"object", description:"choices already made: {the item's words: url from the alternatives}" } }, required:["robot"] } },
+    { name:"build_scene", description:"Build a simulation scene from ANY robot and ANY props: finds each one (already imported, or on NVIDIA SimReady Central, ONLINE), imports it, and lays them out: furniture on the floor, small objects on top of it, the robot beside it or on it. Works for arms, humanoids, quadrupeds and grippers. Can also CHANGE an existing scene (add, remove or swap objects). Then, by itself, it TESTS the scene (PASS or FAIL with each check and a picture) and, if it passed, OPENS the live 3D viewer in the browser. One call does all three; about a minute; needs a free GPU. Returns the scene id, what each word was matched to and how sure, where everything was placed, the test and the viewer link.",
+      inputSchema:{ type:"object", properties:{
+        robot:{ type:"string", description:"the robot's name or search words, e.g. 'SO-101', 'Lite3', 'Fanuc arm'. Leave out when changing a scene to keep its robot." },
+        props:{ type:"array", items:{ type:"string" }, description:"objects to add, one entry per kind, in the user's words; a count may lead: ['stainless table', '2 torx screwdrivers', 'mug']" },
         robot_on_furniture:{ type:"boolean", description:"true = put the robot ON the table (for arms). Default false: on the floor beside it." },
-        auto:{ type:"boolean", description:"false = only build; do not test or open the viewer. Default true." } }, required:["robot"] } },
+        scene:{ type:"string", description:"change THIS scene (id from build_scene or list_scenes) instead of starting a new one: keeps its robot and objects" },
+        remove:{ type:"array", items:{ type:"string" }, description:"with scene: objects to take out, in the user's words, e.g. ['screwdriver']" },
+        pins:{ type:"object", description:"the user's choices from plan_scene: {the item's words: url}" },
+        auto:{ type:"boolean", description:"false = only build; do not test or open the viewer. Default true." } } } },
     { name:"test_scene", description:"Launch a built scene in the simulator and test it: holds the robot in its default pose and checks that the scene loads, nothing blows up, the robot holds its pose and every object stays where it was put. Returns PASS or FAIL with each check, and a PICTURE of the settled scene. About half a minute; needs a free GPU.",
       inputSchema:{ type:"object", properties:{ scene:{ type:"string", description:"scene id from build_scene or list_scenes" }, steps:{ type:"integer", description:"simulation steps (default 300)" } }, required:["scene"] } },
     { name:"view_scene", description:"Launch a built scene with the live 3D web viewer. Returns the viewer link. Runs until stop_job.",
@@ -115,7 +124,8 @@ function openInBrowser(url){
 
 // Build, then test, then open the live viewer: one request does all three.
 async function buildScene(a){
-  const b = await api("POST","/scene/build", keep({ robot:a.robot, props:a.props, robot_on_furniture:a.robot_on_furniture }), 1500000);
+  const b = await api("POST","/scene/build", keep({ robot:a.robot, props:a.props, robot_on_furniture:a.robot_on_furniture,
+                                                    scene:a.scene, remove:a.remove, pins:a.pins }), 1500000);
   if (b.error || !b.scene || a.auto === false) return b;
   delete b.next;
   const out = { ...b };
@@ -185,6 +195,7 @@ async function call(name, a){
   if (name==="training_status"){ const t = await api("GET","/training"); delete t.reward_curve; return t; }
   if (name==="evaluate_run") return api("GET","/training"+(a.log ? "?log="+encodeURIComponent(a.log) : ""));
   if (name==="watch_policy") return watch(a);
+  if (name==="plan_scene") return api("POST","/scene/plan", keep({ robot:a.robot, props:a.props, robot_on_furniture:a.robot_on_furniture, pins:a.pins }), 300000);
   if (name==="build_scene") return buildScene(a);
   if (name==="test_scene") return testScene(a);
   if (name==="view_scene") return viewScene(a);

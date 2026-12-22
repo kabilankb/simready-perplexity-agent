@@ -1,6 +1,6 @@
 ---
 name: simready-env-agent
-description: 'Build, launch, test and train robot simulations in NVIDIA Isaac Lab from one request, using robots and objects from NVIDIA SimReady Central. Use when the user names a robot and assets and asks to build a scene or simulation, set it up, launch it, test it or view it; to find or import a robot or object; to set up a training environment, pick the best algorithm, train a robot to walk, or check or watch the result.'
+description: 'Build, change, launch, test and train robot simulations in NVIDIA Isaac Lab from one request, using robots and objects from NVIDIA SimReady Central. Use when the user names a robot and assets and asks to build a scene or simulation, set it up, launch it, test it or view it; to add, remove or swap objects in a scene; to see which assets a request would use; to find or import a robot or object; to set up a training environment, pick the best algorithm, train a robot to walk, or check or watch the result.'
 ---
 
 # SimReady Perplexity Agent
@@ -21,37 +21,78 @@ with `simready`. Never answer a SimReady search from another server's search or 
 If the user names objects (table, tool, box, shelf) or says scene, launch or test, it is a
 scene. If they say train, walk, terrain or algorithm, it is a training environment.
 
+## Read the request before calling a tool
+
+Pull these out of what the user said, in their own words:
+
+| Part | Look for | Example |
+|---|---|---|
+| robot | a model name (SO-101, UR10e, Lite3) or a kind (arm, quadruped) | "the SO-101 arm" -> `SO-101` |
+| objects | every thing they named, with its count and the words that describe it | "three red apples" -> `"3 red apples"` |
+| surface | a table, bench, desk or cart | "a wooden workbench" -> `"wooden workbench"` |
+| where the robot goes | "on the table / mounted on the bench" | -> `robot_on_furniture: true` |
+| change, not new | "add", "also put", "remove", "take away", "swap", "replace", "instead" | -> change the last scene |
+
+- Keep the user's describing words (`"stainless table"`, not `"table"`). They decide which asset is picked.
+- One entry per kind of object, count first: `["stainless table", "2 torx screwdrivers", "mug"]`. Never repeat an entry to mean two.
+- At most 12 objects in a scene. If they ask for more, say so.
+- Do not add objects the user did not ask for.
+
 ## Build a scene: any robot, any assets
 
-Do these steps in order. One tool call each.
+**Step 1. Plan or build.**
+- Call **`plan_scene`** first when: a word is vague ("some stuff", "kitchen things", "a robot"),
+  the user asks what is available or to see the choices, or there are more than 4 objects.
+  Show the plan as a table: what they asked, the asset chosen, its size, the match
+  (imported / exact / likely / guess) and why. If `ready` is false, list the alternatives
+  for each guess and ask which one they want. Do not build until they answer.
+- Otherwise call **`build_scene`** directly.
 
-1. **`build_scene`** with what the user said. This ONE call builds the scene, tests it and
-   opens the live 3D viewer in the browser. Do not call `test_scene` or `view_scene` after it.
-   - `robot`: the robot's name or their words for it ("SO-101", "Fanuc arm", "Lite3").
-   - `props`: a list with one entry per object they named, in their words
-     (`["stainless table", "torx screwdriver"]`). Leave it out if they named none.
-   - `robot_on_furniture`: `true` only if they said the robot is ON the table or bench.
-   - `auto`: `false` only if the user said to build without testing.
-2. **Report the scene**: the scene id, where the robot and each object were placed, whether
-   the robot's base is pinned or free, each licence, and every line of `steps`.
-3. **Report the test** from `test`: the `verdict` (PASS or FAIL), then every check as a list
-   with its `detail`. Give the `picture` and `video` file paths on their own lines.
-   Describe the picture ONLY if an image is attached to the tool result and you
-   can actually see it: where the robot is, where each object is, and anything that looks
-   wrong. If you cannot see an image, do not describe one or guess what it shows; say the
-   picture is saved at that path.
-4. **Report the viewer** from `viewer`: if `viewer_ready` is true, give `viewer_url` and say
-   whether it was opened in the browser. Say it keeps running until they ask to stop it
-   (`stop_job`). If the viewer was skipped or has an `error`, say why.
-5. To test an existing scene again use `test_scene`; to reopen the viewer use `view_scene`.
-   Both close a running viewer first.
+**Step 2. `build_scene`.** This ONE call builds the scene, tests it and opens the live 3D viewer.
+Do not call `test_scene` or `view_scene` after it.
+- `robot`, `props` and `robot_on_furniture` as read above. `auto: false` only if the user said
+  to build without testing.
+- If the user picked an alternative from a plan, pass it in `pins`: `{"kitchen stuff": "<its url>"}`.
+
+**Step 3. Report what was matched** from `matched`: for each item, what they asked, what was used,
+and the match. For a `likely` or `guess` match say so plainly ("I used the closest match:
+...") and name up to three `alternatives`, offering to swap. Then the scene id, where the
+robot and each object were placed, whether the robot's base is pinned or free, each
+licence, and every line of `steps` (they say when an object had to go on the floor and why).
+
+**Step 4. Report the test** from `test`: the `verdict` (PASS or FAIL), then every check as a
+list with its `detail`. Give the `picture` and `video` file paths on their own lines.
+Describe the picture ONLY if an image is attached to the tool result and you can actually see
+it: where the robot is, where each object is, and anything that looks wrong. If you cannot see
+an image, do not describe one; say the picture is saved at that path.
+
+**Step 5. Report the viewer** from `viewer`: if `viewer_ready` is true, give `viewer_url` and say
+whether it was opened in the browser. Say it keeps running until they ask to stop it
+(`stop_job`). If the viewer was skipped or has an `error`, say why.
 
 If the verdict is FAIL, say which check failed and quote its detail. Do not retry with
 different settings unless the user asks.
 
-Any robot works in a scene: arms, grippers, humanoids and quadrupeds. A robot without feet
-is pinned by its base. Objects over half a metre are treated as fixed furniture; smaller
-ones are loose and settle under gravity.
+## Change a scene (follow-ups)
+
+"Add a mug", "remove the box", "swap the table for a wooden one", "put two more apples":
+call **`build_scene`** with `scene` = the id of the scene you just built (or the one they name;
+`list_scenes` if unsure), `props` = only the NEW objects, and `remove` = the objects to take
+out, in their words. Leave `robot` out to keep the same robot. A swap is a remove plus an add.
+The result is a new scene id; the old scene is kept.
+
+Example: after scene `SimReady-Scene-universalrobotsur10e-6`, "replace the screwdrivers with
+a cardboard box" -> `build_scene` with `scene`: that id, `remove`: `["screwdriver"]`,
+`props`: `["cardboard box"]`.
+
+## Placement, so you can explain it
+
+Objects over half a metre are fixed furniture; smaller ones are loose and settle under gravity.
+A table or bench for an arm is chosen at a working height (0.6 to 1.1 m) when the catalogue
+has one. With the robot on the table, small objects go in a row within its reach; if the
+robot's arm lies along the table they go in a lane beside it, and anything that does not fit
+goes on the floor (the `steps` say which). Any robot works: arms, grippers, humanoids and
+quadrupeds. A robot without feet is pinned by its base.
 
 ## From one request to a trained robot
 
@@ -80,7 +121,9 @@ If the user only asked to set up the environment, stop after step 2 and offer st
 
 | User says | Tool |
 |---|---|
-| build / make / set up a scene with <robot> and <objects> | `build_scene` |
+| build / make / set up a scene with <robot> and <objects> | `build_scene` (or `plan_scene` first, see above) |
+| what would you use / show me the options first | `plan_scene` |
+| add / remove / swap / replace something in the scene | `build_scene` with `scene` |
 | launch it and test it / does it work | `test_scene` |
 | let me see it / open the viewer | `view_scene` |
 | what scenes do I have | `list_scenes` |
@@ -101,8 +144,8 @@ If the user only asked to set up the environment, stop after step 2 and offer st
 - The algorithm is always PPO. `pick_algorithm` chooses between PPO configurations by
   measuring them. Say "the best of the configurations tested", never "the best algorithm
   that exists".
-- `build_scene`, `setup_env`, `search_assets` and `import_asset` go ONLINE (NVIDIA's SimReady Central
-  catalog and Hugging Face). Everything else is local. If one returns `error`, say what
+- `build_scene`, `plan_scene`, `setup_env`, `search_assets` and `import_asset` go ONLINE (NVIDIA's SimReady Central
+  catalog and Hugging Face); `plan_scene` only searches and downloads nothing. Everything else is local. If one returns `error`, say what
   it said and stop.
 - When you list search results, do not say they can be trained. Offer to build a scene with
   one; offer training only for a four-legged robot.

@@ -122,6 +122,18 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <div class="card"><h3>view_scene</h3><p>Opens the live 3D web viewer, ready in about 12 seconds, so you can look around the scene yourself.</p></div>
 </div>
 <p><b>One request now does all three.</b> Since that recording, <code>build_scene</code> builds the scene, tests it and, when the test passes, opens the live 3D viewer in the browser by itself. Measured with Qwen 27B on the GB10: one tool call, 31 seconds from request to a tested scene with the viewer running.</p>
+<h3>It reads the whole request</h3>
+<p>One sentence gives the robot, every object with its count and describing words, the surface and where the robot goes. The agent decides which SimReady asset each word means before anything is downloaded.</p>
+<div class="grid3">
+<div class="card"><h3>Counts and the right table</h3><p>"Two torx screwdrivers" places two. The catalogue gives each asset's size before download, so an arm's table is chosen at working height: "wooden table" picks a 0.76 m wood table over a 0.44 m coffee table.</p></div>
+<div class="card"><h3>Says how sure it is, asks when unsure</h3><p>Each item comes back as imported, exact, likely or guess, with alternatives. <code>plan_scene</code> shows the choices without downloading. A named model is never swapped: "Unitree G1" is refused with the closest robots.</p></div>
+<div class="card"><h3>Follow-ups change the scene</h3><p>"Now replace the screwdrivers with a cardboard box" keeps the robot and table, takes out the screwdrivers and adds the box, as a new scene.</p></div>
+</div>
+<div class="grid2" style="margin-top:16px">
+<figure><img src="media/layout-before.jpg" alt="UR10e on a stainless table with a cardboard box placed on its outstretched arm" loading="lazy"><figcaption>Before: the box was placed on the UR10e's outstretched arm, was pushed 0.24 m, and the test failed.</figcaption></figure>
+<figure><img src="media/layout-after.jpg" alt="UR10e on the table with two screwdrivers beside its arm and the box on the floor" loading="lazy"><figcaption>Now: the two screwdrivers go in a lane beside the arm; the box does not fit there, so it goes on the floor and the reply says why. Test PASS.</figcaption></figure>
+</div>
+<p style="color:var(--mute);font-size:15px;margin-top:10px">Tested with Qwen 27B on the GB10, driven directly with the skill and the real tools: "Put the UR10e on a stainless table with two torx screwdrivers and test it" and the replace follow-up took one <code>build_scene</code> call each and passed (74 s and 57 s); "a robot arm and some kitchen stuff" took one <code>plan_scene</code> call (26 s) and asked which item. Not yet recorded in the Perplexity chat.</p>
 <h3>Checked against NVIDIA's SimReady specification</h3>
 <p>The agent can also ask NVIDIA's own validator, <code>simready-validate</code> from <a href="https://github.com/NVIDIA/simready-foundation">SimReady Foundation</a>, whether an imported asset meets the specification. This is a static check of the USD file, separate from the physics test. Results for the assets used on this page:</p>
 <table>
@@ -200,7 +212,7 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <rect x="14" y="110" width="104" height="64" rx="10" class="box"/><text x="66" y="138" text-anchor="middle" class="bt">You</text><text x="66" y="157" text-anchor="middle" class="bs">one sentence</text>
 <rect x="170" y="60" width="180" height="74" rx="10" class="boxm"/><text x="260" y="90" text-anchor="middle" class="bt">Perplexity Portable</text><text x="260" y="109" text-anchor="middle" class="bt">Computer</text><text x="260" y="126" text-anchor="middle" class="bs">harness · Local mode</text>
 <rect x="170" y="176" width="180" height="74" rx="10" class="boxm"/><text x="260" y="206" text-anchor="middle" class="bt">PPLX 27B</text><text x="260" y="225" text-anchor="middle" class="bs">llama.cpp · 127.0.0.1</text><text x="260" y="241" text-anchor="middle" class="bs">reads images</text>
-<rect x="380" y="60" width="160" height="74" rx="10" class="box"/><text x="460" y="90" text-anchor="middle" class="bt">simready MCP</text><text x="460" y="109" text-anchor="middle" class="bs">18 tools · stdio</text><text x="460" y="126" text-anchor="middle" class="bs">+ skill</text>
+<rect x="380" y="60" width="160" height="74" rx="10" class="box"/><text x="460" y="90" text-anchor="middle" class="bt">simready MCP</text><text x="460" y="109" text-anchor="middle" class="bs">19 tools · stdio</text><text x="460" y="126" text-anchor="middle" class="bs">+ skill</text>
 <rect x="566" y="60" width="160" height="74" rx="10" class="box"/><text x="646" y="90" text-anchor="middle" class="bt">Local server</text><text x="646" y="109" text-anchor="middle" class="bs">import · env specs</text><text x="646" y="126" text-anchor="middle" class="bs">trials · one GPU job</text>
 <rect x="380" y="176" width="346" height="74" rx="10" class="box"/><text x="553" y="206" text-anchor="middle" class="bt">Isaac Lab 3 + Newton + RSL-RL</text><text x="553" y="225" text-anchor="middle" class="bs">generated task · 4,096 robots · checkpoints · video</text>
 <rect x="772" y="60" width="174" height="74" rx="10" class="box"/><text x="859" y="88" text-anchor="middle" class="bt">SimReady Central</text><text x="859" y="107" text-anchor="middle" class="bs">search · manifests</text><text x="859" y="124" text-anchor="middle" class="bs">Hugging Face downloads</text>
@@ -223,7 +235,7 @@ footer{padding:36px 0 60px;color:var(--mute);font-size:14.5px}
 <tr><td>Cloud models</td><td>None called</td></tr>
 <tr><td>Licence</td><td>Apache 2.0</td></tr>
 </table>
-<p style="margin-top:18px"><b>What goes online:</b> <code>setup_env</code>, <code>build_scene</code>, <code>search_assets</code> and <code>import_asset</code> contact NVIDIA's SimReady Central search service and download from Hugging Face. They send your search words and nothing else. Training, trials, evaluation and watching are local, and no cloud model is called at any point.</p>
+<p style="margin-top:18px"><b>What goes online:</b> <code>setup_env</code>, <code>build_scene</code>, <code>plan_scene</code>, <code>search_assets</code> and <code>import_asset</code> contact NVIDIA's SimReady Central search service and download from Hugging Face. They send your search words and nothing else; <code>plan_scene</code> only searches and downloads nothing. Training, trials, evaluation and watching are local, and no cloud model is called at any point.</p>
 </div></section>
 
 <section id="gb10"><div class="wrap">

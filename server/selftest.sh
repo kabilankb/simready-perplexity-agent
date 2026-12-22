@@ -23,7 +23,7 @@ fail=0
 check() { if grep -q "$2" <<<"$OUT"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
 check "MCP handshake"                    '"serverInfo":{"name":"simready"'
 NTOOLS="$(grep -o '"inputSchema"' <<<"$OUT" | wc -l)"
-if [[ "$NTOOLS" == 18 ]]; then echo "PASS  18 tools listed"; else echo "FAIL  expected 18 tools, got $NTOOLS"; fail=1; fi
+if [[ "$NTOOLS" == 19 ]]; then echo "PASS  19 tools listed"; else echo "FAIL  expected 19 tools, got $NTOOLS"; fail=1; fi
 check "setup_env is offered"             '"name":"setup_env"'
 check "server status"                    'running'
 check "environment list (empty at first)" 'environments'
@@ -42,5 +42,6 @@ expect "import of a local file refused"       409 "$(code -X POST -H "$J" -d '{"
 if ss -ltn 2>/dev/null | grep -q "0.0.0.0:$PORT"; then echo "FAIL  listening on all interfaces"; fail=1; else echo "PASS  listening on 127.0.0.1 only"; fi
 # The importer must keep every downloaded file inside the asset folder.
 if python3 "$HERE/test_import_paths.py"; then echo "PASS  downloads are confined to the asset folder"; else echo "FAIL  download confinement"; fail=1; fi
+if python3 "$HERE/test_scene_words.py" >/dev/null; then echo "PASS  scene requests: counts, matching, working-height tables"; else echo "FAIL  scene request reading (run server/test_scene_words.py)"; fail=1; fi
 
 [[ $fail == 0 ]] && echo "All checks passed." || { cat "$TMP/server.log"; exit 1; }

@@ -15,7 +15,8 @@ train, and check the result. This server does the deterministic work for each st
     GET  /runs  /checkpoints?env=     past runs, trained checkpoints
     GET  /trail                       the newest recording as one motion-trail picture
     GET  /scenes  /scene/report?scene=   scenes built so far; a scene's test result and picture
-    POST /scene/build {robot, props, robot_on_furniture}   any robot + props, laid out   (online if not imported)
+    POST /scene/plan  {robot, props, robot_on_furniture, pins}   what each word would become; downloads nothing (online)
+    POST /scene/build {robot, props, robot_on_furniture, scene, remove, pins}   any robot + props, laid out (online if not imported)
     POST /scene/test {scene, steps}   launch it, hold the robot's pose, check the physics
     POST /scene/view {scene}          launch it with the live web viewer
     POST /assets/import {url}         download a package and read the robot    (online)
@@ -178,8 +179,19 @@ def search(query, limit=5, file_name=None):
                     "license": props.get("simready_metadata_asset_license"),
                     "mass_kg": round(float(props["simready_metadata_mass"]), 2) if props.get("simready_metadata_mass") else None,
                     "joints": len(joints.split(",")) if joints else None,
+                    "size_m": _extents(props.get("simready_metadata_asset_extents")),
+                    "category": props.get("simready_metadata_category"),
                     "url": h.get("url")})
     return out
+
+
+def _extents(s):
+    """'(0.6, 1.2, 0.44)' from the catalogue -> [0.6, 1.2, 0.44] (metres, Z up), or None."""
+    try:
+        v = [round(float(x), 3) for x in re.findall(r"[-\d.eE]+", str(s or ""))]
+        return v if len(v) == 3 and all(0 < x < 100 for x in v) else None
+    except ValueError:
+        return None
 
 
 def _validator():
@@ -335,59 +347,243 @@ def _norm(s):
     return re.sub(r"[^a-z0-9]", "", str(s).lower())
 
 
-def find_or_import(words, is_robot):
-    """An imported asset matching the words, or the top SimReady Central result, imported."""
+NUMBER_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "pair": 2, "couple": 2}
+SURFACE_WORDS = ("table", "bench", "workbench", "desk", "counter", "cart", "stand", "pedestal")
+ROBOT_TYPES = re.compile(r"manipulator|robot|quadruped|humanoid|gripper|arm|legged|mobile", re.I)
+FILLER = {"a", "an", "the", "of", "with", "and", "some", "on", "in", "small", "big", "large", "little"}
+MAX_PROPS = 12
+
+
+def parse_item(words):
+    """'3 red apples' / 'three x apple' -> ('red apple', 3). Counts 1 to 6."""
+    s = str(words).strip()
+    m = re.match(r"^\s*(\d+|" + "|".join(NUMBER_WORDS) + r")\s*(?:x\s+|of\s+)?(.+)$", s, re.I)
+    if not m:
+        return s, 1
+    n = NUMBER_WORDS.get(m.group(1).lower()) or int(m.group(1))
+    rest = m.group(2).strip()
+    if n > 1:      # 'boxes' -> 'box', 'apples' -> 'apple'; leave 'glass' alone
+        if re.search(r"(ss|x|z|ch|sh)es$", rest):
+            rest = rest[:-2]
+        elif re.search(r"[^s]s$", rest):
+            rest = rest[:-1]
+    return rest, max(1, min(n, 6))
+
+
+GENERIC = {"arm", "robot", "robotic"}       # words that say what kind of thing, not which one
+
+
+def _tokens(words, robot=False):
+    t = [t for t in re.split(r"[^a-z0-9]+", str(words).lower()) if len(t) >= 2 and t not in FILLER]
+    specific = [x for x in t if x not in GENERIC]
+    return specific if (robot and specific) else t
+
+
+def _has(t, n):
+    """A word of the request in a normalised asset name, allowing 'wooden' ~ 'wood', 'apples' ~ 'apple'."""
+    return t in n or (len(t) >= 5 and t[-2:] in ("en", "ed", "es") and t[:-2] in n) or \
+        (len(t) >= 4 and t.endswith("s") and t[:-1] in n)
+
+
+def _height(size):
+    return size[2] if size else None
+
+
+def resolve(words, is_robot, surface_for_robot=False):
+    """Decide which asset the words mean, WITHOUT downloading anything.
+    Returns {status, pick, alternatives, why}. status: imported | exact | likely | guess.
+      exact  : a model number in the words matches, or every word is in the asset's name
+      likely : most of the words are in the name and the kind of thing fits
+      guess  : the catalogue's best hit, but the name does not say it is what was asked
+    surface_for_robot: the asset is the table or bench a robot arm works at, so a working
+    height (0.6 to 1.1 m) beats a coffee table."""
     w = _norm(words)
-    tokens = [t for t in re.split(r"[^a-z0-9]+", str(words).lower()) if len(t) >= 2]
+    tokens = _tokens(words, robot=is_robot)
+    local_models = [m for m in (_norm(t) for t in re.split(r"\s+", str(words)))
+                    if re.search(r"\d", m) and re.search(r"[a-z]", m) and len(m) >= 2]
     for r in robots():
         n = _norm(r["name"])
-        # "stainless table" matches tablemetalstainlessa03: every word of the request is in the name
-        if n and (n in w or w in n or (tokens and all(t in n for t in tokens))):
-            return r, f"{r['name']} was already imported"
-    query = words if (not is_robot or re.search(r"robot|arm|quadruped|humanoid|gripper", str(words), re.I)) else f"{words} robot"
+        by_model = local_models and any(re.search(re.escape(m) + r"(?!\d)", n) for m in local_models)
+        if n and (n == w or by_model or (len(w) >= 4 and (w in n or n in w)) or (tokens and all(_has(t, n) for t in tokens))):
+            if (r.get("kind") == "robot") == bool(is_robot):
+                return {"status": "imported", "pick": {"name": r["name"], "type": r.get("kind"), "size_m": r.get("size_m"),
+                                                       "license": r.get("license"), "imported": True},
+                        "alternatives": [], "why": f"{r['name']} is already on this machine"}
+    query = words if (not is_robot or ROBOT_TYPES.search(str(words))) else f"{words} robot"
     # A model name ("SO-101", "X30") is matched against file names first: the description
     # search alone returned a different maker's arm for "SO-101".
-    models = [m for m in (_norm(t) for t in re.split(r"\s+", str(words))) if re.search(r"\d", m) and len(m) >= 3]
-    hits = []
+    models = [m for m in (_norm(t) for t in re.split(r"\s+", str(words)))
+              if re.search(r"\d", m) and re.search(r"[a-z]", m) and len(m) >= 2]
+    hits, seen = [], set()
     for m in models:
         hits += search(query, 6, file_name=f"*{m}*")
-    hits += search(query, 6)
+    hits += search(query, 8)
+    hits = [h for h in hits if not (h["url"] in seen or seen.add(h["url"]))]
     if not hits:
         raise Refused(f"nothing found on SimReady Central for '{words}'")
 
-    def matches(h):
-        n = _norm(h.get("name") or "") + _norm(h.get("url", "").rsplit("/", 1)[-1])
-        return bool(n) and (any(m in n for m in models) if models else (tokens and all(t in n for t in tokens)))
+    def is_robotlike(h):
+        return bool(h.get("joints")) or bool(ROBOT_TYPES.search(str(h.get("type") or "")))
 
-    pick = next((h for h in hits if matches(h)), None)
-    if pick is None and models:
+    def has_model(n):
+        # 'g1' must not match inside '2fg14': the model number may not run on into more digits
+        return any(re.search(re.escape(m) + r"(?!\d)", n) for m in models)
+
+    if is_robot:
+        robots_only = [h for h in hits if is_robotlike(h)]
+        if not robots_only:
+            raise Refused(f"no robot found on SimReady Central for '{words}'. Results were not robots: "
+                          + ", ".join(f"{h['name']} ({h.get('type')})" for h in hits[:5]))
+        hits = robots_only
+
+    def score(h):
+        n = _norm(h.get("name") or "") + _norm(h.get("url", "").rsplit("/", 1)[-1])
+        cover = sum(_has(t, n) for t in tokens) / len(tokens) if tokens else 0.0
+        s = 2.0 * cover
+        if models and has_model(n):
+            s += 3.0
+        s += 1.0 if is_robotlike(h) == bool(is_robot) else -2.0     # a robot for a robot, a prop for a prop
+        hgt = _height(h.get("size_m"))
+        if surface_for_robot and hgt:
+            s += 1.0 if 0.6 <= hgt <= 1.1 else (-1.0 if hgt < 0.5 else 0.0)
+        return s, cover
+
+    ranked = sorted(hits, key=lambda h: -score(h)[0])
+    pick = ranked[0]
+    _, cover = score(pick)
+    n = _norm(pick.get("name") or "") + _norm(pick.get("url", "").rsplit("/", 1)[-1])
+    if models and not has_model(n):
         # never swap in a different model for the one that was named
         raise Refused(f"'{words}' was not found on SimReady Central. Closest results: "
-                      + ", ".join(f"{h['name']} ({h.get('type')}, {h.get('by')})" for h in hits[:5]))
-    exact = pick is not None
-    pick = pick or hits[0]
-    imp = import_asset(pick["url"])
+                      + ", ".join(f"{h['name']} ({h.get('type')}, {h.get('by')})" for h in ranked[:5]))
+    if is_robot and not is_robotlike(pick):
+        raise Refused(f"no robot found for '{words}'. Closest results: "
+                      + ", ".join(f"{h['name']} ({h.get('type')})" for h in ranked[:5]))
+    status = "exact" if (models or cover == 1.0) else ("likely" if cover >= 0.5 else "guess")
+    why = {"exact": "the name matches what was asked",
+           "likely": "most of the words are in the name",
+           "guess": "the catalogue's best hit; its name does not confirm it is what was asked"}[status]
+    hgt = _height(pick.get("size_m"))
+    if surface_for_robot and hgt:
+        why += f"; {hgt:.2f} m high" + (", a working height for an arm" if 0.6 <= hgt <= 1.1 else ", low for an arm to work at")
+    slim = lambda h: {k: h.get(k) for k in ("name", "by", "type", "size_m", "mass_kg", "license", "url")}
+    return {"status": status, "pick": slim(pick), "alternatives": [slim(h) for h in ranked[1:4]], "why": why}
+
+
+def _import_pick(res, words):
+    """Import what resolve() chose (or nothing, if it is already here). Returns (record, how)."""
+    p = res["pick"]
+    if p.get("imported"):
+        return next(r for r in robots() if r["name"] == p["name"]), p["name"] + " was already imported"
+    imp = import_asset(p["url"])
     if imp.get("error"):
         raise Refused(imp["error"])
     rec = next(r for r in robots() if r["name"] == imp["imported"])
-    how = "" if exact else f" (no exact match for '{words}': this was the top result)"
-    return rec, f"imported {imp['imported']} ({imp['megabytes']} MB, licence {imp['license']}) from {imp['from']}{how}"
+    note = {"exact": "", "likely": f" (closest match for '{words}')",
+            "guess": f" (NOT an exact match for '{words}': the catalogue's best hit)"}.get(res["status"], "")
+    return rec, f"imported {imp['imported']} ({imp['megabytes']} MB, licence {imp['license']}) from {imp['from']}{note}"
 
 
-def build_scene(robot, props=None, robot_on_furniture=False):
+def _pinned(url, words):
+    """A choice the user made from plan_scene's alternatives: import exactly that link."""
+    if not ASSET_URL.match(str(url)) or ".." in str(url):
+        raise Refused(f"the link chosen for '{words}' is not a SimReady asset link from plan_scene or search_assets")
+    for r in robots():
+        if r.get("source_url") == url:
+            return {"status": "imported", "pick": {"name": r["name"], "imported": True}, "alternatives": [], "why": "chosen by the user"}
+    return {"status": "exact", "pick": {"name": Path(str(url)).stem, "url": url}, "alternatives": [], "why": "chosen by the user"}
+
+
+def find_or_import(words, is_robot, surface_for_robot=False, url=None):
+    res = _pinned(url, words) if url else resolve(words, is_robot, surface_for_robot)
+    rec, how = _import_pick(res, words)
+    return rec, how, res
+
+
+def _surface_index(items_words, robot_on_furniture):
+    """Which prop (if any) is the work surface, judged from the words before anything is fetched."""
+    for i, w in enumerate(items_words):
+        if any(s in str(w).lower() for s in SURFACE_WORDS):
+            return i
+    return None
+
+
+def plan_scene(robot, props=None, robot_on_furniture=False, pins=None):
+    """What build_scene would use for each part of the request, decided from the catalogue's
+    names, types and sizes. Downloads nothing. Lists alternatives where the match is not exact."""
+    pins = pins or {}
+    items = [parse_item(p) for p in (props or [])]
+    if sum(n for _, n in items) > MAX_PROPS:
+        raise Refused(f"at most {MAX_PROPS} objects in one scene")
+    surf = _surface_index([w for w, _ in items], robot_on_furniture)
+    out = {"robot": {"asked": robot, **(_pinned(pins[robot], robot) if robot in pins else resolve(robot, True))}, "props": []}
+    for i, (words, n) in enumerate(items):
+        r = _pinned(pins[words], words) if words in pins else resolve(words, False, surface_for_robot=(i == surf))
+        out["props"].append({"asked": words, "count": n, "role": "work surface" if i == surf else "object", **r})
+    unsure = [x["asked"] for x in [out["robot"]] + out["props"] if x["status"] == "guess"]
+    out["ready"] = not unsure
+    out["confirm"] = (f"not sure about: {', '.join(unsure)}. Ask the user to pick one of the alternatives "
+                      "(pass its url in build_scene's pins) or to describe it differently.") if unsure else \
+        "every item matched; build_scene will use exactly these"
+    out["downloads"] = "none: nothing was downloaded. build_scene imports what is not already on this machine."
+    return out
+
+
+def build_scene(robot=None, props=None, robot_on_furniture=None, scene=None, remove=None, pins=None):
     """Any robot plus any props, laid out so they do not overlap:
     furniture (anything over half a metre) stands on the floor, small things go on top of it,
-    and the robot stands beside it, or on it when asked."""
-    steps = []
-    rob, how = find_or_import(robot, True)
+    and the robot stands beside it, or on it when asked.
+
+    props: the user's words, one entry per kind of object; a count may lead ('3 apples').
+    scene: change an existing scene instead of starting over: keep its robot and objects,
+           drop the ones named in remove, add props.
+    pins:  {words: url} choices the user made from plan_scene's alternatives."""
+    steps, matched, pins = [], [], (pins or {})
+    if not isinstance(pins, dict):
+        raise Refused("pins must map the words of an item to the url chosen for it")
+    keep = []                                   # (asset name, count) kept from an earlier scene
+    if scene:
+        old = scene_by_id(scene)
+        if old is None:
+            raise Refused(f"unknown scene {scene}; built so far: {[s['id'] for s in registry().get('scenes', [])]}")
+        robot = robot or old["robot"]
+        robot_on_furniture = old.get("robot_on_furniture", False) if robot_on_furniture is None else robot_on_furniture
+        steps.append(f"started from scene {scene}")
+        drop = [_tokens(w) for w in (remove or [])]
+        removed = []
+        for p in old["props"]:
+            n = _norm(p["name"])
+            if any(t and all(_has(x, n) for x in t) for t in drop):
+                removed.append(p["name"])
+                continue
+            keep.append(p["name"])
+        for name in dict.fromkeys(removed):
+            k = removed.count(name)
+            steps.append(f"removed {name}" + (f" ({k} of them)" if k > 1 else ""))
+        missing = [w for w, t in zip(remove or [], drop) if not any(all(_has(x, _norm(p["name"])) for x in t) for p in old["props"])]
+        if missing:
+            steps.append(f"nothing in the scene matched: {', '.join(missing)}")
+    if not robot:
+        raise Refused("name the robot, or give the scene to change")
+    rob, how, res = find_or_import(robot, True, url=pins.get(robot))
     steps.append(how)
+    matched.append({"asked": robot, "got": rob["name"], "match": res["status"], "why": res["why"],
+                    **({"alternatives": res["alternatives"]} if res["status"] in ("guess", "likely") else {})})
     if rob.get("kind") != "robot":
         raise Refused(f"{rob['name']} has no joints, so it cannot be the robot of a scene; use it as a prop")
-    items = []
-    for words in (props or []):
-        a, how = find_or_import(words, False)
-        steps.append(how)
-        items.append(a)
+    wanted = [parse_item(p) for p in (props or [])]
+    if len(keep) + sum(n for _, n in wanted) > MAX_PROPS:
+        raise Refused(f"at most {MAX_PROPS} objects in one scene")
+    has_surface = any(max(a.get("size_m") or [0]) >= 0.5 for a in robots() if a["name"] in keep)
+    surf = None if has_surface else _surface_index([w for w, _ in wanted], robot_on_furniture)
+    items = [next(a for a in robots() if a["name"] == k) for k in keep]
+    for i, (words, n) in enumerate(wanted):
+        a, how, res = find_or_import(words, False, surface_for_robot=(i == surf), url=pins.get(words))
+        steps.append(how + (f", {n} of them" if n > 1 else ""))
+        matched.append({"asked": words, "got": a["name"], "count": n, "match": res["status"], "why": res["why"],
+                        **({"alternatives": res["alternatives"]} if res["status"] in ("guess", "likely") else {})})
+        items += [a] * n
+    robot_on_furniture = bool(robot_on_furniture)
     def half(a):
         s = a.get("size_m") or [0.2, 0.2, 0.2]
         return s[0] / 2, s[1] / 2
@@ -415,20 +611,35 @@ def build_scene(robot, props=None, robot_on_furniture=False):
     else:
         robot_pos = [0.0, 0.0, round(floor_z, 4)]
     placed = []
-    # small things go in a row: on the furniture, starting within reach of the robot; else on the floor
+    # Small things go in a row. A robot on the furniture whose default pose lies along the
+    # furniture (longer in x than in y, like a UR10e stretched out) would have them dropped on its
+    # own arm, so for it they go in a lane beside the arm, towards the camera.
+    rs = rob.get("size_m") or [0.3, 0.3, 0.3]
+    lane = on_top and rs[0] > rs[1]
+    rob_hy = rs[1] / 2
     cursor_top = (robot_pos[0] + base_r + 0.12) if on_top else ((fx - hx + 0.12) if furniture else 0.0)
+    if lane:
+        cursor_top = fx - hx + 0.05
     cursor_floor = base_r + 0.15
+    furniture_done = False
     for a in items:
-        if a is furniture:
+        if a is furniture and not furniture_done:
+            furniture_done = True
             placed.append({"name": a["name"], "pos": [fx, 0.0, round(a.get("below_origin", 0.0), 4)], "static": True})
             continue
-        ax, _ = half(a)
-        if furniture and cursor_top + 2 * ax <= fx + hx - 0.03:
+        ax, ay = half(a)
+        y_lane = -(rob_hy + 0.05 + ay)
+        fits_lane = lane and abs(y_lane) + ay <= hy - 0.03 and cursor_top + 2 * ax <= fx + hx - 0.03
+        if fits_lane:
+            pos = [round(cursor_top + ax, 3), round(y_lane, 3), round(top + a.get("below_origin", 0.0) + 0.02, 4)]
+            cursor_top += 2 * ax + 0.08
+        elif furniture and not lane and cursor_top + 2 * ax <= fx + hx - 0.03:
             pos = [round(cursor_top + ax, 3), 0.0, round(top + a.get("below_origin", 0.0) + 0.02, 4)]
             cursor_top += 2 * ax + 0.08
         else:
             if furniture:
-                steps.append(f"{a['name']} does not fit on {furniture['name']}, so it is on the floor")
+                why = "there is no room beside the robot's arm on" if lane else "it does not fit on"
+                steps.append(f"{a['name']}: {why} {furniture['name']}, so it is on the floor")
             pos = [round(cursor_floor + ax, 3), (0.0 if not furniture else round(-(hy + 0.35), 3)),
                    round(a.get("below_origin", 0.0) + 0.02, 4)]
             cursor_floor += 2 * ax + 0.1
@@ -461,7 +672,8 @@ def build_scene(robot, props=None, robot_on_furniture=False):
                                     "license": rob.get("license")},
             "props": [{"name": p["name"], "at": p["pos"], "kind": "fixed furniture" if p["static"] else "loose object",
                        "license": next((a.get("license") for a in items if a["name"] == p["name"]), None)} for p in placed],
-            "steps": steps, "next": "test_scene runs the physics check; view_scene opens the live viewer"}
+            "matched": matched, "steps": steps,
+            "next": "test_scene runs the physics check; view_scene opens the live viewer"}
 
 
 def scene_by_id(sid):
@@ -900,8 +1112,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, setup(b["robot"], b.get("terrain", "flat"), b.get("max_speed", 1.0), b.get("pushes", True)))
             if p == "/envs/create":
                 return self._send(200, create_env(b["robot"], b.get("terrain", "flat"), b.get("max_speed", 1.0), b.get("pushes", True)))
+            if p == "/scene/plan":
+                return self._send(200, plan_scene(b["robot"], b.get("props") or [], b.get("robot_on_furniture", False),
+                                                  b.get("pins")))
             if p == "/scene/build":
-                return self._send(200, build_scene(b["robot"], b.get("props") or [], b.get("robot_on_furniture", False)))
+                return self._send(200, build_scene(b.get("robot"), b.get("props") or [], b.get("robot_on_furniture"),
+                                                   b.get("scene"), b.get("remove"), b.get("pins")))
             self._guard()
             if p == "/scene/test":
                 return self._send(200, test_scene(b["scene"], b.get("steps", 300)))
